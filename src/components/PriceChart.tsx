@@ -31,12 +31,27 @@ const OVERLAYS: { id: Overlay; label: string; color: string }[] = [
 ];
 
 const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+/** Width in px of a 12px axis label, measured with the page font; a safe estimate without canvas. */
+export function labelWidth(s: string): number {
+  if (measureCtx === undefined) {
+    try {
+      const ctx = typeof document !== "undefined" && !/jsdom/i.test(navigator.userAgent) ? document.createElement("canvas").getContext("2d") : null;
+      if (ctx) ctx.font = `12px ${getComputedStyle(document.body).fontFamily || "sans-serif"}`;
+      measureCtx = ctx;
+    } catch { measureCtx = null; }
+  }
+  const est = s.length * 7.4;
+  return measureCtx ? Math.max(measureCtx.measureText(s).width * 1.04, est * 0.8) : est;
+}
+
 const fmtVol = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : v.toFixed(0));
 
 export function PriceChart({ report }: { report: Report }) {
   const candles = report.data.candles;
   const hasVolume = candles.slice(-30).every((b) => b.v !== null && b.v > 0);
-  const hasRange = !(report.data.asset.feed === "frankfurter" && report.data.mode === "live");
+  const isFxRef = report.data.asset.feed === "frankfurter" && report.data.mode === "live";
+  const hasRange = report.data.rangeAvailable ?? !isFxRef;
   const [range, setRange] = useState<(typeof RANGES)[number]["id"]>(report.horizon === "long" ? "1Y" : "6M");
   const [on, setOn] = useState<Set<Overlay>>(() => new Set<Overlay>(["sma50", "levels", "scenarios"]));
   const [cursor, setCursor] = useState<number | null>(null);
@@ -58,7 +73,8 @@ export function PriceChart({ report }: { report: Report }) {
   }), [closes, candles, hasVolume]);
 
   const height = width < 600 ? 300 : 380;
-  const pad = { l: 4, r: 68, t: 10, b: 24 };
+  const padT = 10;
+  const padB = 24;
   const lastT = candles[candles.length - 1].t;
   const rangeDays = RANGES.find((r) => r.id === range)!.days;
   const startIdx = Math.max(0, candles.findIndex((b) => b.t >= lastT - rangeDays * 86400));
@@ -67,13 +83,9 @@ export function PriceChart({ report }: { report: Report }) {
   const path = showScen ? report.path : [];
   const endT = showScen ? path[path.length - 1].t : lastT;
   const t0 = vis[0].t;
-  const plotW = width - pad.l - pad.r;
-  const volH = hasVolume ? Math.round((height - pad.t - pad.b) * 0.16) : 0;
-  const priceH = height - pad.t - pad.b - volH - (hasVolume ? 8 : 0);
+  const volH = hasVolume ? Math.round((height - padT - padB) * 0.16) : 0;
+  const priceH = height - padT - padB - volH - (hasVolume ? 8 : 0);
   const spanT = Math.max(endT - t0, 86400);
-  const x = (t: number) => pad.l + ((t - t0) / spanT) * plotW;
-  const barW = Math.max(1, Math.min(10, (plotW / ((endT - t0) / 86400 + 1)) * 0.7));
-
   const ys: number[] = [];
   vis.forEach((b) => ys.push(b.l, b.h));
   const pushVis = (arr: number[]) => arr.slice(startIdx).forEach((v) => Number.isFinite(v) && ys.push(v));
@@ -89,9 +101,19 @@ export function PriceChart({ report }: { report: Report }) {
   const padY = (hi - lo) * 0.05 || hi * 0.01;
   lo -= padY;
   hi += padY;
-  const y = (p: number) => pad.t + (1 - (p - lo) / (hi - lo)) * priceH;
+  const y = (p: number) => padT + (1 - (p - lo) / (hi - lo)) * priceH;
+  const ticks = 5;
+  const tickVals = Array.from({ length: ticks }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / ticks);
+  const visibleTicks = tickVals.filter((v) => Math.abs(y(report.price) - y(v)) > 18);
+  // Axis gutter fits the widest label (ticks and the last-price marker) plus 16px,
+  // so no digit is clipped at the SVG edge. Labels are right-aligned 8px inside it.
+  const gutter = Math.ceil(Math.max(...visibleTicks.map((v) => labelWidth(fmtPrice(v))), labelWidth(fmtPrice(report.price))) + 16);
+  const pad = { l: 4, r: Math.min(gutter, Math.round(width * 0.4)), t: padT, b: padB };
+  const plotW = width - pad.l - pad.r;
+  const x = (t: number) => pad.l + ((t - t0) / spanT) * plotW;
+  const barW = Math.max(1, Math.min(10, (plotW / ((endT - t0) / 86400 + 1)) * 0.7));
   const maxV = hasVolume ? Math.max(...vis.map((b) => b.v ?? 0)) : 1;
-  const volTop = pad.t + priceH + 8;
+  const volTop = padT + priceH + 8;
   const yv = (v: number) => volTop + volH - (v / maxV) * volH;
 
   const line = (arr: number[]) => {
@@ -108,9 +130,6 @@ export function PriceChart({ report }: { report: Report }) {
       [...path].reverse().map((p) => `L${x(p.t).toFixed(1)},${y(p.bear).toFixed(1)}`).join("") + "Z"
     : "";
 
-  const ticks = 5;
-  const tickVals = Array.from({ length: ticks }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / ticks);
-  const visibleTicks = tickVals.filter((v) => Math.abs(y(report.price) - y(v)) > 18);
   const monthTicks: number[] = [];
   {
     const d = new Date(t0 * 1000);
@@ -128,7 +147,7 @@ export function PriceChart({ report }: { report: Report }) {
   const cur = cursor === null ? null : Math.min(cursor, total - 1);
   const curT = cur === null ? null : cur < vis.length ? vis[cur].t : path[cur - vis.length + 1].t;
 
-  const onMove = (e: PointerEvent<SVGSVGElement>) => {
+  const pick = (e: PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / rect.width) * width;
     const t = t0 + ((px - pad.l) / plotW) * spanT;
@@ -138,6 +157,11 @@ export function PriceChart({ report }: { report: Report }) {
     path.slice(1).forEach((p, k) => { const dd = Math.abs(p.t - t); if (dd < bestD) { bestD = dd; best = vis.length + k; } });
     setCursor(best);
   };
+  const onMove = pick;
+  // Touch and pen taps fire no pointermove, so select the bar on pointer down and
+  // keep it until the next tap or Escape. Mouse hover clears on leave.
+  const onDown = (e: PointerEvent<SVGSVGElement>) => { if (e.pointerType !== "mouse") pick(e); };
+  const onLeave = (e: PointerEvent<SVGSVGElement>) => { if (e.pointerType === "mouse") setCursor(null); };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
@@ -200,11 +224,11 @@ export function PriceChart({ report }: { report: Report }) {
         aria-label={`Daily price chart for ${report.data.asset.symbol}. Arrow keys move the cursor, Home and End jump to the first and latest bar.`}
         onKeyDown={onKey}
       >
-        <svg viewBox={`0 0 ${width} ${height}`} height={height} onPointerMove={onMove} onPointerLeave={() => setCursor(null)} aria-hidden="true">
+        <svg viewBox={`0 0 ${width} ${height}`} height={height} onPointerMove={onMove} onPointerDown={onDown} onPointerLeave={onLeave} aria-hidden="true">
           {visibleTicks.map((v) => (
             <g key={v}>
               <line x1={pad.l} x2={pad.l + plotW} y1={y(v)} y2={y(v)} stroke="#1c2330" />
-              <text x={width - pad.r + 8} y={y(v) + 4} fontSize="12" fill="#8590a2" className="num">{fmtPrice(v)}</text>
+              <text x={width - 8} y={y(v) + 4} fontSize="12" fill="#8590a2" className="num" textAnchor="end">{fmtPrice(v)}</text>
             </g>
           ))}
           {monthTicks.map((t) => (
@@ -260,7 +284,7 @@ export function PriceChart({ report }: { report: Report }) {
           <g>
             <line x1={pad.l} x2={pad.l + plotW} y1={y(report.price)} y2={y(report.price)} stroke="#e7eaf0" strokeWidth="0.75" strokeDasharray="1 3" />
             <rect x={width - pad.r + 2} y={y(report.price) - 9} width={pad.r - 2} height="18" rx="3" fill="#2563eb" />
-            <text x={width - pad.r + 8} y={y(report.price) + 4} fontSize="12" fill="#ffffff">{fmtPrice(report.price)}</text>
+            <text x={width - 8} y={y(report.price) + 4} fontSize="12" fill="#ffffff" className="num" textAnchor="end">{fmtPrice(report.price)}</text>
           </g>
           {curT !== null && (
             <line x1={x(curT)} x2={x(curT)} y1={pad.t} y2={height - pad.b} stroke="#a3acbb" strokeWidth="1" strokeDasharray="2 2" />
@@ -268,7 +292,7 @@ export function PriceChart({ report }: { report: Report }) {
         </svg>
       </div>
       <p className="chart-note">
-        {hasRange ? "Daily candles" : "Daily closing reference rates (no intraday range)"}{hasVolume ? " with volume" : ""}.
+        {hasRange ? "Daily candles" : isFxRef ? "Daily closing reference rates (no intraday range)" : "Daily closing prices. Open, high and low were absent from the imported file, so no candles are drawn"}{hasVolume ? " with volume" : ""}.
         {showScen ? " Dashed paths right of the divider are bull, base and bear scenarios from a volatility model, not predictions." : ""}
       </p>
     </div>

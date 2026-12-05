@@ -1,7 +1,7 @@
 import type { Asset } from "./types";
 
 const crypto = (symbol: string, name: string): Asset => ({
-  symbol, name, assetClass: "Crypto", feed: "coinbase", feedId: `${symbol}-USD`,
+  symbol, name, assetClass: "Crypto", feed: "coinbase", feedId: `${symbol}-USD`, quote: "USD",
 });
 const fx = (pair: string, name: string): Asset => ({
   symbol: pair, name, assetClass: "Forex", feed: "frankfurter", feedId: pair,
@@ -79,7 +79,21 @@ export function customAsset(query: string): Asset | null {
     const pair = `${fxMatch[1]}/${fxMatch[2]}`;
     return { symbol: pair, name: `${fxMatch[1]} / ${fxMatch[2]} reference rate`, assetClass: "Forex", feed: "frankfurter", feedId: pair };
   }
-  const cb = /^([A-Z0-9]{2,10})-USD$/.exec(raw);
-  if (cb) return { symbol: cb[1], name: `${cb[1]} (Coinbase ${raw})`, assetClass: "Crypto", feed: "coinbase", feedId: raw };
   return { symbol: raw, name: "Custom instrument", assetClass: "Other", feed: "none" };
+}
+
+/**
+ * Splits "BTC/EUR", "BTC-EUR" or "btc eur" into base and quote, or null.
+ * Used to look the pair up in the Coinbase product catalog before falling back
+ * to a custom instrument.
+ */
+export function pairParts(query: string): { base: string; quote: string } | null {
+  const m = /^([A-Z0-9]{2,10})\s*[-/ ]\s*([A-Z0-9]{3,5})$/.exec(query.trim().toUpperCase());
+  return m ? { base: m[1], quote: m[2] } : null;
+}
+
+/** Display name of a crypto base or quote code, when the catalog knows it. */
+export function cryptoName(code: string): string {
+  const FIAT: Record<string, string> = { USD: "US dollar", EUR: "Euro", GBP: "British pound", USDC: "USD Coin", USDT: "Tether" };
+  return CATALOG.find((a) => a.assetClass === "Crypto" && a.symbol === code)?.name ?? FIAT[code] ?? code;
 }

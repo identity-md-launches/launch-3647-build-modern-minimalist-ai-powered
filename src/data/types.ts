@@ -9,6 +9,8 @@ export interface Asset {
   feed: Feed;
   /** Provider-specific id: Coinbase product id or "EUR/USD" for Frankfurter. */
   feedId?: string;
+  /** Quote currency of a crypto pair (Coinbase), for example "USD" or "EUR". */
+  quote?: string;
 }
 
 export interface Candle {
@@ -40,13 +42,19 @@ export interface MarketData {
   fetchedAt: number; // ms epoch
   benchmark?: { symbol: string; candles: Candle[] };
   book?: OrderBookSnapshot;
+  /**
+   * Whether open, high and low were observed. False for ECB reference rates and for
+   * close-only CSV imports, whose open/high/low fields are filled with the close for
+   * arithmetic only and must not be read as candles. Undefined means observed.
+   */
+  rangeAvailable?: boolean;
   notes: string[];
 }
 
 export type Horizon = "short" | "medium" | "long";
 
-export const HORIZONS: { id: Horizon; label: string; span: string; days: number }[] = [
-  { id: "short", label: "Short term", span: "1 to 2 weeks", days: 10 },
-  { id: "medium", label: "Medium term", span: "1 to 3 months", days: 60 },
-  { id: "long", label: "Long term", span: "6 to 12 months", days: 250 },
+export const HORIZONS: { id: Horizon; label: string; span: string; days: number; calendarDays: number }[] = [
+  { id: "short", label: "Short term", span: "1 to 2 weeks", days: 10, calendarDays: 14 },
+  { id: "medium", label: "Medium term", span: "1 to 3 months", days: 60, calendarDays: 92 },
+  { id: "long", label: "Long term", span: "6 to 12 months", days: 250, calendarDays: 366 },
 ];

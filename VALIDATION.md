@@ -62,3 +62,37 @@ Complete for the stated scope, with these limitations:
 - The probe measures only the landing view, so report-view contrast is not measured.
 - Payment enforcement and LLM-backed agents need a backend and are not part of this static build.
 - Fundamentals, news, social, options and macro data are not connected and are reported as unavailable.
+
+
+## Revision 2 (review findings)
+
+### Commands and results
+Run in a RAM-disk copy because the root filesystem had 0–30 MB free (see README):
+- `tsc --noEmit`: passed, no errors.
+- `vitest run`: 22 of 22 tests passed across 3 files.
+- `vite build`: passed. `dist/index.html` references `./assets/index-pWnaQsb1.js` and `./assets/index-Dp49GJpv.css`.
+- Design probe `taste.mjs`: **did not run.** Playwright installed, but Chromium headless shell could not start: `error while loading shared libraries: libatk-1.0.so.0`. I can't install system packages on this machine. No screenshots exist, and no rendered measurement (overflow, contrast, tap size, 320/390/1440 layout) is claimed for this revision.
+
+### Interaction tests added (jsdom, `src/components/flow.test.tsx`)
+- Free-preview copy: hero "Preview a market report", "Continue to free preview", "$0.00", checkout heading "Set up your free preview", "Total today $0.00", step "3. Preview setup", preview label visible.
+- Verified checkout (env stubbed with test URLs and a mocked verify endpoint): clicking Pay shows "Waiting for payment confirmation", with no "I have paid" button. An unpaid check shows "Payment not confirmed." and does not start the analysis. "Start a new checkout" issues a new order. A confirmed matching order starts "Analyzing BTC".
+- Simulated fallback with Coinbase at HTTP 503: the report is labelled simulated. After "New analysis", BTC still shows "Crypto · Live data", and checkout shows the Coinbase source.
+- Keyboard search: after "S" and seven Arrow Down presses, `scrollIntoView({block:"nearest",inline:"nearest"})` was called on the active option, and focus stayed in the input.
+- BTC/EUR, with the Coinbase product endpoint mocked: the "Bitcoin / Euro · Crypto · Live data" option appears, and checkout uses Coinbase.
+- Report: ten rows say "rule-based quantitative model run in your browser". "Scheduled dates" lists Fed and BLS links, and "Events to watch" is present. A touch `pointerdown` followed by `pointerleave` changes the chart readout.
+
+### Unit tests added (`src/analysis/revision.test.ts`)
+- Long horizon with a 60-row close-only CSV (100 to 159): consensus, scenarios, path and agent scores are all finite. The summary has no NaN or "n/a". The unavailable list contains "120-session return unavailable: needs 121 daily closes".
+- Flat close-only CSV: `rangeAvailable=false`. There is no doji, engulfing, hammer or shooting-star finding and no pressure finding. Order flow confidence is 0, and the unavailable list contains "Open, high and low were absent from the imported file".
+- Calendar: events are sourced from federalreserve.gov and bls.gov, sorted by date and inside the window. EUR/GBP returns none.
+- Inference adapter with a mocked endpoint: each agent uses its own model id, the orchestrator model writes the summary, a 503 falls back to the quantitative result with a note, and runs without inference are labelled quantitative.
+
+### Better Interface review of the changed surfaces (static, no browser)
+- Writing: next-step buttons now say what happens ("Continue to free preview", "Check payment", "Start a new checkout"). The error state names the problem ("Payment not confirmed.") and the next action. `src/components/Checkout.tsx`, `src/components/Composer.tsx`.
+- Layout: the suggestion grid at ≤480px is `minmax(5rem, auto) minmax(0, 1fr)` with the tag on row 2 under the name (`src/styles.css`, `.combo-option` media block). The chart gutter is sized to the widest measured label plus 16px, with labels right-aligned 8px inside the edge (`src/components/PriceChart.tsx`, `labelWidth` and `gutter`).
+- Accessibility: the active option is scrolled into view, focus stays in the combobox, a touch or pen tap selects a bar, mouse leave alone clears it, and Escape still clears. Payment status uses `role="status"` and `role="alert"`. The new `.link-button` has a focus-visible outline.
+- Typography and colors: no new sizes (`--fs-caption`, `--fs-ui` reused) and no new colors (existing `badge-sim` and `--color-accent-text`).
+- Limitations: none of the above was observed in a rendered browser on this machine (see probe result). The 320px suggestion layout and the chart gutter are verified by source reasoning only.
+
+### Dated events
+`src/data/events.ts` embeds the FOMC dates (Federal Reserve calendar) and the CPI and Employment Situation release dates (BLS schedules), retrieved 2026-12-05 and covering through 2027-09-15. The Fed lists its 2027 dates as tentative. Company earnings and token-unlock dates are listed as unavailable, because no attributable keyless calendar exists for a static site.

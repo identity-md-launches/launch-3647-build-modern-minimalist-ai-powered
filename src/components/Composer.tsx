@@ -1,5 +1,6 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { CATALOG, customAsset, searchCatalog } from "../data/catalog";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { CATALOG, customAsset, pairParts, searchCatalog } from "../data/catalog";
+import { resolveCoinbasePair } from "../data/providers";
 import { HORIZONS, type Asset, type Horizon } from "../data/types";
 import { REPORT_PRICE_USD, checkoutConnected, formatPrice } from "../config";
 
@@ -20,13 +21,42 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
   const [active, setActive] = useState(0);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  // A typed pair such as BTC/EUR or ETH-BTC is looked up in the Coinbase product
+  // catalog before it falls back to a custom instrument.
+  const [resolved, setResolved] = useState<{ q: string; asset: Asset | null; pending: boolean }>({ q: "", asset: null, pending: false });
+
+  useEffect(() => {
+    const q = query.trim().toUpperCase();
+    const parts = pairParts(q);
+    const isFx = customAsset(q)?.assetClass === "Forex";
+    const inCatalog = CATALOG.some((a) => a.symbol === q);
+    if (!parts || isFx || inCatalog) { setResolved({ q, asset: null, pending: false }); return; }
+    const ctrl = new AbortController();
+    setResolved({ q, asset: null, pending: true });
+    const timer = setTimeout(() => {
+      resolveCoinbasePair(q, ctrl.signal).then((a) => {
+        if (!ctrl.signal.aborted) setResolved({ q, asset: a, pending: false });
+      });
+    }, 200);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [query]);
+
+  const pairAsset = resolved.q === query.trim().toUpperCase() ? resolved.asset : null;
 
   const options = useMemo(() => {
     const found = searchCatalog(query);
     const exact = found.some((a) => a.symbol.toLowerCase() === query.trim().toLowerCase());
+    if (pairAsset) return [pairAsset, ...found.filter((a) => a.symbol !== pairAsset.symbol)];
     const custom = query.trim() && !exact ? customAsset(query) : null;
     return custom ? [...found, custom] : found;
-  }, [query]);
+  }, [query, pairAsset]);
+
+  // Keep the keyboard-highlighted option visible inside the scrolling list.
+  useEffect(() => {
+    if (!open) return;
+    const el = document.getElementById(`${id}-opt-${active}`) as (HTMLElement & { scrollIntoView?: (o: ScrollIntoViewOptions) => void }) | null;
+    el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active, open, id]);
 
   const choose = (a: Asset) => {
     onAsset(a);
@@ -55,7 +85,7 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
     e.preventDefault();
     let picked = asset && asset.symbol.toLowerCase() === query.trim().toLowerCase() ? asset : null;
     if (!picked && query.trim()) {
-      picked = CATALOG.find((a) => a.symbol.toLowerCase() === query.trim().toLowerCase()) ?? customAsset(query);
+      picked = CATALOG.find((a) => a.symbol.toLowerCase() === query.trim().toLowerCase()) ?? pairAsset ?? customAsset(query);
       if (picked) onAsset(picked);
     }
     if (!picked) {
@@ -134,7 +164,7 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
             <span className={`tag ${asset.feed !== "none" ? "tag-live" : ""}`}>{asset.assetClass} · {feedLabel(asset)}</span>
           </p>
         ) : (
-          <p className="field-hint" id={`${id}-hint`}>Stocks, ETFs, crypto, forex, commodities or any ticker.</p>
+          <p className="field-hint" id={`${id}-hint`}>{resolved.pending ? "Checking Coinbase for this pair…" : "Stocks, ETFs, crypto, forex, commodities or any ticker."}</p>
         )}
       </div>
 
@@ -152,10 +182,10 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
 
       <div className="composer-foot">
         <p className="price-line">
-          <span>{checkoutConnected ? "One report, paid once" : "Free preview while checkout is offline"}</span>
-          <strong className="num">{formatPrice(REPORT_PRICE_USD)}</strong>
+          <span>{checkoutConnected ? "One report, paid once" : "Free preview today"}</span>
+          <strong className="num">{formatPrice(checkoutConnected ? REPORT_PRICE_USD : 0)}</strong>
         </p>
-        <button type="submit" className="btn btn-primary btn-block">Continue to payment</button>
+        <button type="submit" className="btn btn-primary btn-block">{checkoutConnected ? "Continue to payment" : "Continue to free preview"}</button>
       </div>
     </form>
   );

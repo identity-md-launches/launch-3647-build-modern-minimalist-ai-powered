@@ -1,6 +1,8 @@
 import type { Horizon, MarketData } from "../data/types";
 import { HORIZONS } from "../data/types";
+import { CALENDAR_COVERS_UNTIL, CALENDAR_RETRIEVED, eventsFor, usMacroApplies } from "../data/events";
 import { AGENTS, buildContext, runAgent, stanceOf, type AgentResult, type Context, type Stance } from "./agents";
+import { dataDigest, reviewAgent, synthesise, type InferenceConfig } from "./inference";
 import { clamp, fmtPrice, last, logReturns, mean, sma, stdev, slopePct, bollinger } from "./indicators";
 
 const WEIGHTS: Record<Horizon, Record<string, number>> = {
@@ -12,7 +14,23 @@ const WEIGHTS: Record<Horizon, Record<string, number>> = {
 export interface ScenarioPoint { t: number; bull: number; base: number; bear: number }
 export interface Scenario { name: "Bull case" | "Base case" | "Bear case"; target: number; changePct: number; trigger: string; invalidation: string }
 export interface Setup { name: string; direction: "Long" | "Short" | "Wait"; entry: [number, number]; stop: number; targets: number[]; rr: number; risks: string[]; note: string }
-export interface Catalyst { title: string; detail: string; kind: "Price level" | "Indicator" | "Scheduled event" }
+export interface Catalyst {
+  title: string;
+  detail: string;
+  kind: "Price level" | "Indicator" | "Scheduled event" | "Event to watch";
+  /** Unix ms of a dated, sourced calendar event. */
+  at?: number;
+  source?: string;
+  url?: string;
+}
+
+/** How the report was produced: rule-based preview, or with model inference. */
+export interface Engine {
+  mode: "quant" | "model";
+  orchestratorModel?: string;
+  modelCalls: number;
+  modelFailures: number;
+}
 
 export interface Report {
   id: string;
@@ -34,12 +52,14 @@ export interface Report {
   catalysts: Catalyst[];
   summary: string[];
   unavailable: string[];
+  engine: Engine;
 }
 
 export function consolidate(ctx: Context, agents: AgentResult[]): Report {
   const { data, horizon, price } = ctx;
   const w = WEIGHTS[horizon];
-  const active = agents.filter((a) => a.confidence > 0);
+  // Only finite scores with data enter the consensus.
+  const active = agents.filter((a) => a.confidence > 0 && Number.isFinite(a.score) && Number.isFinite(a.confidence));
   const totalW = active.reduce((s, a) => s + w[a.id] * a.confidence, 0) || 1;
   const score = Math.round(active.reduce((s, a) => s + a.score * w[a.id] * a.confidence, 0) / totalW);
   const stance = stanceOf(score, active.length ? 1 : 0);
@@ -158,14 +178,27 @@ export function consolidate(ctx: Context, agents: AgentResult[]): Report {
   const wNow = last(widths);
   if (widths.slice(-120).filter((x) => x < wNow).length < 18) catalysts.push({ kind: "Indicator", title: "Volatility squeeze", detail: "Bollinger band width is near a 120-day low. Breakouts from squeezes tend to be sharp." });
   const cls = data.asset.assetClass;
+  const hzDef = HORIZONS.find((h) => h.id === horizon)!;
+  const now = Date.now();
+  const dated = eventsFor(data.asset, now, hzDef.calendarDays);
+  dated.forEach((e) => catalysts.push({
+    kind: "Scheduled event", title: e.title, at: Date.parse(e.at), source: e.source, url: e.url,
+    detail: e.note ?? "Scheduled release.",
+  }));
+  const calendarGaps: string[] = [];
+  if (!usMacroApplies(data.asset)) calendarGaps.push(`No sourced event calendar covering ${data.asset.symbol} is connected, so upcoming event dates are unavailable.`);
+  else if (now + hzDef.calendarDays * 86400_000 > Date.parse(`${CALENDAR_COVERS_UNTIL}T23:59:59Z`))
+    calendarGaps.push(`The embedded event calendar (official Fed and BLS schedules, retrieved ${CALENDAR_RETRIEVED}) runs to ${CALENDAR_COVERS_UNTIL}; later events in this horizon are not listed.`);
+  if (cls === "Stock" || cls === "ETF") calendarGaps.push("Company earnings and distribution dates are not loaded: no attributable earnings calendar is connected.");
+  if (cls === "Crypto") calendarGaps.push("Token unlock and protocol upgrade dates are not loaded.");
   const sched =
     cls === "Crypto" ? ["US CPI and FOMC decisions move crypto with risk assets", "Token unlocks and protocol upgrades"]
     : cls === "Forex" ? ["Central bank rate decisions for both currencies", "CPI, payrolls and PMI releases"]
     : cls === "Commodity" ? ["Weekly inventory reports", "Producer group meetings and supply announcements"]
     : ["Quarterly earnings and guidance", "US CPI, payrolls and FOMC decisions"];
-  sched.forEach((s) => catalysts.push({ kind: "Scheduled event", title: s, detail: "Date not loaded: no event calendar is connected. Check the official calendar before trading." }));
+  sched.forEach((s) => catalysts.push({ kind: "Event to watch", title: s, detail: "Undated theme for this asset class. Check the official calendar before trading." }));
 
-  const unavailable = Array.from(new Set(agents.flatMap((a) => a.unavailable).concat(data.notes)));
+  const unavailable = Array.from(new Set(agents.flatMap((a) => a.unavailable).concat(data.notes, calendarGaps)));
   const hz = HORIZONS.find((h) => h.id === horizon)!;
   const top = [...active].sort((a, b) => Math.abs(b.score) * b.confidence - Math.abs(a.score) * a.confidence).slice(0, 2);
   const summary = [
@@ -186,25 +219,62 @@ export function consolidate(ctx: Context, agents: AgentResult[]): Report {
     agreements, disagreements, challenges, path, scenarios,
     levels: { supports: supports.map((s) => s.price), resistances: resistances.map((s) => s.price), support: support.price, resistance: resistance.price, invalidation: inval },
     setups, catalysts, summary, unavailable,
+    engine: { mode: agents.some((a) => a.engine === "model") ? "model" : "quant", modelCalls: 0, modelFailures: 0 },
   };
 }
 
-/** Runs every agent then the orchestrator; onAgent fires as each agent finishes. */
+export interface AnalyseOptions {
+  /** Operator inference endpoint and per-agent models; omitted = quantitative research preview. */
+  inference?: InferenceConfig;
+  signal?: AbortSignal;
+}
+
+/**
+ * Runs every agent then the orchestrator; onAgent fires as each agent finishes.
+ * With an inference config each specialist is reviewed by its own model, in
+ * parallel and independently, and the orchestrator model writes the synthesis.
+ */
 export async function analyse(
   data: MarketData,
   horizon: Horizon,
   onAgent?: (r: AgentResult, index: number) => void,
   pace = 0,
+  opts: AnalyseOptions = {},
 ): Promise<Report> {
   if (data.candles.length < 60) throw new Error(`Only ${data.candles.length} daily bars were returned; at least 60 are needed.`);
   const ctx = buildContext(data, horizon);
-  const results: AgentResult[] = [];
-  for (let i = 0; i < AGENTS.length; i++) {
+  const inf = opts.inference;
+  let calls = 0;
+  let failures = 0;
+  if (!inf) {
+    const results: AgentResult[] = [];
+    for (let i = 0; i < AGENTS.length; i++) {
+      if (pace) await new Promise((res) => setTimeout(res, pace));
+      const r = runAgent(AGENTS[i].id, ctx);
+      results.push(r);
+      onAgent?.(r, i);
+    }
     if (pace) await new Promise((res) => setTimeout(res, pace));
-    const r = runAgent(AGENTS[i].id, ctx);
-    results.push(r);
-    onAgent?.(r, i);
+    return consolidate(ctx, results);
   }
-  if (pace) await new Promise((res) => setTimeout(res, pace));
-  return consolidate(ctx, results);
+  const digest = dataDigest(data, horizon);
+  const results = await Promise.all(AGENTS.map(async (a, i) => {
+    const out = await reviewAgent(inf, runAgent(a.id, ctx), a.blurb, digest, opts.signal);
+    if (out.called) calls++;
+    if (out.failed) failures++;
+    onAgent?.(out.result, i);
+    return out.result;
+  }));
+  const base = consolidate(ctx, results);
+  const syn = await synthesise(inf, base, digest, opts.signal);
+  if (syn.called) calls++;
+  if (syn.failed) failures++;
+  return {
+    ...syn.report,
+    engine: {
+      mode: results.some((r) => r.engine === "model") ? "model" : "quant",
+      orchestratorModel: syn.called && !syn.failed ? inf.models.orchestrator : undefined,
+      modelCalls: calls, modelFailures: failures,
+    },
+  };
 }

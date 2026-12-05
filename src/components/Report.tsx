@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Report as R } from "../analysis/orchestrator";
 import { fmtPct, fmtPrice } from "../analysis/indicators";
 import { HORIZONS } from "../data/types";
+import { PREVIEW_LABEL } from "../config";
 import { downloadPdf } from "../pdf";
 import { PriceChart } from "./PriceChart";
 import { stanceClass } from "./Progress";
@@ -27,6 +28,9 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
   const a = data.asset;
   const hz = HORIZONS.find((h) => h.id === report.horizon)!;
   const markerLeft = `${50 + c.score / 2}%`;
+  const dated = report.catalysts.filter((k) => k.at).sort((x, y) => x.at! - y.at!);
+  const triggers = report.catalysts.filter((k) => !k.at && k.kind !== "Event to watch");
+  const watch = report.catalysts.filter((k) => k.kind === "Event to watch");
 
   const onPdf = async () => {
     setBusy(true);
@@ -43,13 +47,16 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
           <span className={`badge ${data.mode === "live" ? "badge-live" : "badge-sim"}`}>
             {data.mode === "live" ? "Live data" : data.mode === "csv" ? "Imported data" : "Simulated data, not market prices"}
           </span>
+          <span className={`badge ${report.engine.mode === "model" ? "badge-live" : "badge-sim"}`}>
+            {report.engine.mode === "model" ? "AI model review" : PREVIEW_LABEL}
+          </span>
         </div>
         <div className="quote">
           <span className="px num">{fmtPrice(report.price)}</span>
           <span className={`num ${report.change1d >= 0 ? "c-bull" : "c-bear"}`}>{fmtPct(report.change1d, 2)} on the day</span>
         </div>
         <p className="stamp">
-          {a.assetClass} · {hz.label}, {hz.span} · Latest daily bar {utc(report.lastBarTime * 1000).slice(0, 10)} · Fetched {utc(data.fetchedAt)} · {data.source}
+          {a.assetClass} · {hz.label}, {hz.span} · {a.quote ? `Quoted in ${a.quote} · ` : ""}Latest daily bar {utc(report.lastBarTime * 1000).slice(0, 10)} · Fetched {utc(data.fetchedAt)} · {data.source}
         </p>
         <div className="actions">
           <button type="button" className="btn btn-primary" onClick={onPdf} disabled={busy}>{busy ? "Preparing PDF…" : "Download PDF report"}</button>
@@ -100,7 +107,7 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
               <summary aria-label={`${ag.name}: ${ag.stance}${ag.confidence ? `, score ${ag.score}, confidence ${ag.confidence}%` : ""}`}>
                 <span className="a-name">
                   <svg className="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-                  <strong>{ag.name}</strong>
+                  <span className="a-label"><strong>{ag.name}</strong><span className="a-model">{ag.engine === "model" ? ag.model : `${ag.method} · rule-based`}</span></span>
                 </span>
                 <span className={`a-stance ${stanceClass(ag.stance)}`}><span aria-hidden="true">{arrow(ag.stance)} </span>{ag.stance}</span>
                 <span className="a-bar"><Diverge score={ag.score} stance={ag.stance} /></span>
@@ -113,7 +120,11 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
                 {ag.unavailable.length > 0 && (
                   <div><h3>Unavailable</h3><ul>{ag.unavailable.map((u, i) => <li key={i}>{u}</li>)}</ul></div>
                 )}
-                <p className="caption">Model: {ag.method}, on-device.</p>
+                <p className="caption">
+                  {ag.engine === "model"
+                    ? `Model: ${ag.model}, called through the operator's inference service, with ${ag.method.toLowerCase()} evidence as input.`
+                    : `Model: ${ag.method}, a rule-based quantitative model run in your browser. ${PREVIEW_LABEL}: no AI model was called.`}
+                </p>
               </div>
             </details>
           ))}
@@ -175,13 +186,32 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
 
         <section className="panel span-6" aria-labelledby="cat-title">
           <div className="panel-head"><h2 id="cat-title">Upcoming catalysts and key events</h2></div>
-          {report.catalysts.map((k, i) => (
-            <div className="catalyst" key={i}>
-              <strong>{k.title}</strong>
-              <span className="caption">{k.kind}</span>
-              <span className="secondary">{k.detail}</span>
+          <div className="block">
+            <h3>Scheduled dates</h3>
+            {dated.length ? dated.map((k, i) => (
+              <div className="catalyst" key={`d${i}`}>
+                <strong><time dateTime={new Date(k.at!).toISOString()} className="num">{utc(k.at!)}</time> · {k.title}</strong>
+                <span className="secondary">{k.detail}</span>
+                <span className="caption">Source: <a href={k.url} target="_blank" rel="noopener noreferrer">{k.source}</a></span>
+              </div>
+            )) : <p className="secondary">Upcoming event dates unavailable for {a.symbol} in this horizon.</p>}
+          </div>
+          <div className="block">
+            <h3>Price and indicator triggers</h3>
+            {triggers.map((k, i) => (
+              <div className="catalyst" key={`t${i}`}>
+                <strong>{k.title}</strong>
+                <span className="caption">{k.kind}</span>
+                <span className="secondary">{k.detail}</span>
+              </div>
+            ))}
+          </div>
+          {watch.length > 0 && (
+            <div className="block">
+              <h3>Events to watch</h3>
+              <ul className="list">{watch.map((k, i) => <li key={`w${i}`}>{k.title} <span className="muted">(undated)</span></li>)}</ul>
             </div>
-          ))}
+          )}
         </section>
 
         <section className="panel span-12" aria-labelledby="na-title">

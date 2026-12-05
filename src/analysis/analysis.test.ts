@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sma, rsi, atr, fmtPrice } from "./indicators";
 import { analyse } from "./orchestrator";
 import { parseCsv, simulateCandles, summariseBook } from "../data/providers";
-import { customAsset, searchCatalog } from "../data/catalog";
+import { customAsset, pairParts, searchCatalog } from "../data/catalog";
 import type { MarketData } from "../data/types";
 
 const sim = (symbol = "TEST", feed: "none" | "frankfurter" = "none"): MarketData => ({
@@ -70,7 +70,9 @@ describe("data", () => {
     expect(searchCatalog("btc")[0].symbol).toBe("BTC");
     expect(searchCatalog("gold").map((a) => a.symbol)).toContain("XAU/USD");
     expect(customAsset("usdmxn")).toMatchObject({ symbol: "USD/MXN", feed: "frankfurter" });
-    expect(customAsset("PEPE-USD")).toMatchObject({ feed: "coinbase", feedId: "PEPE-USD" });
+    // Pairs are resolved against the Coinbase product catalog in the search box; offline they stay custom.
+    expect(customAsset("PEPE-USD")).toMatchObject({ feed: "none" });
+    expect(pairParts("PEPE-USD")).toEqual({ base: "PEPE", quote: "USD" });
     expect(customAsset("ASML")).toMatchObject({ feed: "none" });
   });
 });

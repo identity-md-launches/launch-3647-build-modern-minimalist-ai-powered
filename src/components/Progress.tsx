@@ -4,12 +4,14 @@ import { analyse, type Report } from "../analysis/orchestrator";
 import { loadMarketData } from "../data/providers";
 import type { Asset, Horizon } from "../data/types";
 import type { DataChoice } from "./Checkout";
+import { AGENT_MODELS, INFERENCE_URL, PREVIEW_LABEL, inferenceConnected } from "../config";
 import { Stepper } from "./Stepper";
 
 interface Props {
   asset: Asset;
   horizon: Horizon;
-  choice: DataChoice;
+  /** Data mode for this run: live feed, imported CSV or simulated prices. */
+  mode: DataChoice;
   csv: { name: string; text: string } | null;
   pace?: number;
   onDone: (r: Report) => void;
@@ -19,7 +21,7 @@ interface Props {
 
 type Phase = "data" | "agents" | "orchestrator" | "error";
 
-export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBack, onSimulate }: Props) {
+export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack, onSimulate }: Props) {
   const [phase, setPhase] = useState<Phase>("data");
   const [results, setResults] = useState<AgentResult[]>([]);
   const [error, setError] = useState("");
@@ -37,7 +39,7 @@ export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBa
     setStatus("Loading market data…");
     (async () => {
       try {
-        const data = await loadMarketData(asset, { mode: asset.feed === "none" ? choice : "live", csvText: csv?.text, csvName: csv?.name, signal: ctrl.signal });
+        const data = await loadMarketData(asset, { mode, csvText: csv?.text, csvName: csv?.name, signal: ctrl.signal });
         if (cancelled) return;
         setPhase("agents");
         setStatus(`Loaded ${data.candles.length} daily bars from ${data.source}. Agents are running.`);
@@ -45,7 +47,7 @@ export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBa
           if (cancelled) return;
           setResults((prev) => [...prev, r]);
           setStatus(`${r.name} finished: ${r.stance}.`);
-        }, pace);
+        }, inferenceConnected ? 0 : pace, { signal: ctrl.signal, inference: inferenceConnected ? { url: INFERENCE_URL, models: AGENT_MODELS } : undefined });
         if (cancelled) return;
         setPhase("orchestrator");
         setStatus("Orchestrator is cross-checking the agents.");
@@ -59,7 +61,7 @@ export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBa
       }
     })();
     return () => { cancelled = true; ctrl.abort(); };
-  }, [asset, horizon, choice, csv, attempt, pace]);
+  }, [asset, horizon, mode, csv, attempt, pace]);
 
   const pct = phase === "data" ? 4 : phase === "error" ? 0 : Math.round(((results.length + (phase === "orchestrator" ? 1 : 0)) / (AGENTS.length + 1)) * 100);
 
@@ -69,7 +71,7 @@ export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBa
       <h1 id="flow-title" tabIndex={-1}>Analyzing {asset.symbol}</h1>
       <div className="panel" aria-busy={phase !== "error"}>
         <div className="panel-head">
-          <h2>Agent swarm</h2>
+          <h2>{inferenceConnected ? "Agent swarm" : `Agent swarm · ${PREVIEW_LABEL}`}</h2>
           <p className="num">{pct}%</p>
         </div>
         <div className="progress-bar" role="progressbar" aria-label="Analysis progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${pct}%` }} /></div>
@@ -81,7 +83,7 @@ export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBa
             return (
               <li key={a.id}>
                 <span className={`dot ${r ? "done" : running ? "running" : ""}`} aria-hidden="true" />
-                <span>{a.name}</span>
+                <span>{a.name}<span className="run-model">{inferenceConnected ? AGENT_MODELS[a.id] : a.method}</span></span>
                 <span className="state">
                   {r ? (r.stance === "No data" ? "No data" : <><span className={stanceClass(r.stance)}>{r.stance}</span> <span className="num">{r.score > 0 ? "+" : ""}{r.score}</span></>) : running ? "Running" : "Queued"}
                 </span>
@@ -90,7 +92,7 @@ export function Progress({ asset, horizon, choice, csv, pace = 260, onDone, onBa
           })}
           <li>
             <span className={`dot ${phase === "orchestrator" ? "running" : ""}`} aria-hidden="true" />
-            <span>Orchestrator</span>
+            <span>Orchestrator<span className="run-model">{inferenceConnected ? AGENT_MODELS.orchestrator : "Rule-based consolidation"}</span></span>
             <span className="state">{phase === "orchestrator" ? "Cross-checking" : "Waits for all agents"}</span>
           </li>
         </ul>

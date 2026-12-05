@@ -9,8 +9,12 @@ export type Stance = "Bullish" | "Neutral" | "Bearish" | "No data";
 export interface AgentResult {
   id: string;
   name: string;
-  /** What kind of model produced the result. */
+  /** The rule-based quantitative method behind the agent. */
   method: string;
+  /** "quant" = rule-based scoring in the browser; "model" = an AI model reviewed it. */
+  engine: "quant" | "model";
+  /** What produced the shown score: a model id, or the quantitative method. */
+  model: string;
   score: number; // -100 bearish … +100 bullish
   confidence: number; // 0 … 100
   stance: Stance;
@@ -39,9 +43,16 @@ const meta = (id: string) => AGENTS.find((a) => a.id === id)!;
 
 function result(id: string, score: number, confidence: number, summary: string, findings: string[], unavailable: string[] = []): AgentResult {
   const m = meta(id);
+  if (!Number.isFinite(score) || !Number.isFinite(confidence)) {
+    // Never let a missing input turn into NaN downstream: abstain and say why.
+    return {
+      id, name: m.name, method: m.method, engine: "quant", model: m.method, score: 0, confidence: 0, stance: "No data", summary,
+      findings, unavailable: [...unavailable, `${m.name} score could not be computed from the available history.`],
+    };
+  }
   const s = Math.round(clamp(score, -100, 100));
   const c = Math.round(clamp(confidence, 0, 100));
-  return { id, name: m.name, method: m.method, score: c === 0 ? 0 : s, confidence: c, stance: stanceOf(s, c), summary, findings, unavailable };
+  return { id, name: m.name, method: m.method, engine: "quant", model: m.method, score: c === 0 ? 0 : s, confidence: c, stance: stanceOf(s, c), summary, findings, unavailable };
 }
 
 export interface Context {
@@ -51,7 +62,7 @@ export interface Context {
   price: number;
   atr: number;
   hasVolume: boolean;
-  hasRange: boolean; // true highs and lows exist (not reference-rate only)
+  hasRange: boolean; // open, high and low were observed (not reference rates or a close-only file)
   levels: ReturnType<typeof keyLevels>;
 }
 
@@ -60,7 +71,7 @@ export function buildContext(data: MarketData, horizon: Horizon): Context {
   const price = last(closes);
   const a = last(atr(data.candles)) || price * 0.01;
   const hasVolume = data.candles.slice(-30).every((b) => b.v !== null && b.v > 0);
-  const hasRange = data.asset.feed !== "frankfurter" || data.mode !== "live";
+  const hasRange = data.rangeAvailable ?? !(data.asset.feed === "frankfurter" && data.mode === "live");
   return { data, horizon, closes, price, atr: a, hasVolume, hasRange, levels: keyLevels(data.candles, price, a) };
 }
 
@@ -90,11 +101,13 @@ function priceAction(x: Context): AgentResult {
   else if (x.price < lo20) { score -= 30; f.push(`Close broke below the 20-day low of ${fmtPrice(lo20)}.`); }
   else f.push(`Price trades inside its 20-day range of ${fmtPrice(lo20)} to ${fmtPrice(hi20)}.`);
 
-  const ret = (x.price / x.closes[x.closes.length - 1 - n] - 1) * 100;
-  score += clamp(ret * 1.5, -25, 25);
-  f.push(`${n}-day change is ${fmtPct(ret)}.`);
-
   const unavailable: string[] = [];
+  if (x.closes.length > n) {
+    const ret = (x.price / x.closes[x.closes.length - 1 - n] - 1) * 100;
+    score += clamp(ret * 1.5, -25, 25);
+    f.push(`${n}-session change is ${fmtPct(ret)}.`);
+  } else unavailable.push(`${n}-session return unavailable: needs ${n + 1} daily closes, the data has ${x.closes.length}.`);
+
   if (x.hasRange) {
     const [p2, p1, b] = c.slice(-3);
     const body = Math.abs(b.c - b.o);
@@ -104,7 +117,7 @@ function priceAction(x: Context): AgentResult {
     else if (body / range < 0.1) f.push("Latest bar is a doji, a sign of indecision.");
     else if (Math.min(b.o, b.c) - b.l > 2 * body && p2.c > b.c) { score += 8; f.push("Latest bar is a hammer after a decline."); }
     else if (b.h - Math.max(b.o, b.c) > 2 * body && p2.c < b.c) { score -= 8; f.push("Latest bar is a shooting star after an advance."); }
-  } else unavailable.push("Candlestick patterns need real highs and lows; this feed has closing rates only.");
+  } else unavailable.push("Candlestick patterns were skipped: this data has closing prices only, with no observed open, high or low.");
   const conf = 45 + Math.min(piv.length, 10) * 3 + (x.hasRange ? 10 : 0);
   return result("price", score, conf, f[0], f, unavailable);
 }
@@ -130,8 +143,11 @@ function volume(x: Context): AgentResult {
   else f.push("On-balance volume is flat over 20 days.");
   if (Math.sign(obvSlope) !== Math.sign(priceSlope) && Math.abs(obvSlope) > 0.005) f.push("Volume trend diverges from the price trend.");
   const recent = c.slice(-20);
-  const up = recent.filter((b) => b.c >= b.o).reduce((s, b) => s + (b.v ?? 0), 0);
-  const down = recent.filter((b) => b.c < b.o).reduce((s, b) => s + (b.v ?? 0), 0);
+  // Without observed opens, a session is "up" when it closed above the prior close.
+  const base = c.length - recent.length;
+  const isUp = (b: Candle, i: number) => (x.hasRange ? b.c >= b.o : b.c >= (c[base + i - 1]?.c ?? b.c));
+  const up = recent.filter(isUp).reduce((s, b) => s + (b.v ?? 0), 0);
+  const down = recent.filter((b, i) => !isUp(b, i)).reduce((s, b) => s + (b.v ?? 0), 0);
   const ratio = up / (down || 1);
   score += clamp((ratio - 1) * 30, -25, 25);
   f.push(`Up-day volume is ${ratio.toFixed(2)} times down-day volume over 20 sessions.`);
@@ -324,7 +340,7 @@ function orderFlow(x: Context): AgentResult {
     score += clv * 40;
     conf += 25;
     f.push(`Closes landed ${clv > 0 ? "in the upper" : "in the lower"} part of daily ranges over 10 sessions (close location ${clv.toFixed(2)}), ${clv > 0 ? "buying" : "selling"} pressure.`);
-  } else unavailable.push("Intraday ranges are unavailable, so close-location pressure cannot be measured.");
+  } else unavailable.push("Close-location pressure was skipped: daily highs and lows were not observed in this data.");
   unavailable.push("Tick-level trades and footprint data are not connected.");
   if (conf === 0) return result("flow", 0, 0, "No order book or intraday range data for this asset.", [], unavailable);
   return result("flow", score, conf, f[0], f, unavailable);

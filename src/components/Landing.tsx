@@ -1,15 +1,15 @@
 import { AGENTS } from "../analysis/agents";
-import { REPORT_PRICE_USD, checkoutConnected, formatPrice } from "../config";
+import { AGENT_MODELS, PREVIEW_LABEL, REPORT_PRICE_USD, checkoutConnected, formatPrice, inferenceConnected } from "../config";
 
 export function Roster() {
   return (
     <section className="panel" aria-labelledby="roster-title">
-      <div className="panel-head"><h2 id="roster-title">The swarm</h2><p>10 agents, 1 orchestrator</p></div>
+      <div className="panel-head"><h2 id="roster-title">The swarm</h2><p>{inferenceConnected ? "10 agents on separate models, 1 orchestrator" : PREVIEW_LABEL}</p></div>
       <ol className="roster">
         {AGENTS.map((a, i) => (
           <li key={a.id}>
             <span className="idx">{String(i + 1).padStart(2, "0")}</span>
-            <div><strong>{a.name}</strong><span>{a.blurb}</span></div>
+            <div><strong>{a.name}</strong><span>{a.blurb}</span><span className="roster-model">{inferenceConnected ? `Model: ${AGENT_MODELS[a.id]}` : `${a.method}, rule-based`}</span></div>
           </li>
         ))}
       </ol>
@@ -40,7 +40,10 @@ export function LandingInfo() {
           <div className="prose" id="data">
             <h2 style={{ color: "var(--color-text)", fontSize: "var(--fs-title)" }}>Data and limits</h2>
             <p>Crypto uses live Coinbase Exchange candles and order book depth. Forex uses daily European Central Bank reference rates. Stocks, ETFs and commodities have no keyless feed, so you import a CSV or preview with clearly labelled simulated prices.</p>
-            <p>Agents are on-device quantitative models. Every report shows the data timestamp, lists what was unavailable, and treats price paths as scenarios, not predictions. Nothing here is investment advice.</p>
+            <p>{inferenceConnected
+              ? "Each specialist agent is reviewed by its own AI model through the operator's inference service, and an orchestrator model writes the synthesis. Every report names the model behind each row."
+              : `${PREVIEW_LABEL}: the agents are rule-based quantitative models running in your browser, and no AI model is called until the operator connects an inference service.`}</p>
+            <p>Every report shows the data timestamp, lists what was unavailable, and treats price paths as scenarios, not predictions. Nothing here is investment advice.</p>
           </div>
         </div>
       </section>

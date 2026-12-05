@@ -1,6 +1,6 @@
 import { useId, useState, type ChangeEvent } from "react";
 import { HORIZONS, type Asset, type Horizon } from "../data/types";
-import { PAYMENT_LINK, REPORT_PRICE_USD, checkoutConnected, formatPrice } from "../config";
+import { PAYMENT_LINK, PAYMENT_VERIFY_URL, PREVIEW_LABEL, REPORT_PRICE_USD, checkoutConnected, formatPrice, inferenceConnected } from "../config";
 import { Stepper } from "./Stepper";
 
 export type DataChoice = "live" | "csv" | "simulated";
@@ -14,11 +14,34 @@ interface Props {
   onCsv: (f: { name: string; text: string } | null) => void;
   onBack: () => void;
   onStart: () => void;
+  /** Free preview route with simulated prices, offered beside paid checkout. */
+  onStartPreview: () => void;
 }
 
-export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack, onStart }: Props) {
+type PayState = "idle" | "pending" | "checking" | "unconfirmed" | "error";
+
+const newOrderId = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** Asks the operator's endpoint whether the provider recorded payment for this order. */
+export async function verifyPayment(order: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const sep = PAYMENT_VERIFY_URL.includes("?") ? "&" : "?";
+  const res = await fetchImpl(`${PAYMENT_VERIFY_URL}${sep}order=${encodeURIComponent(order)}`, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`payment check answered ${res.status}`);
+  const body = (await res.json()) as { order?: string; paid?: boolean };
+  return body.paid === true && body.order === order;
+}
+
+export function checkoutUrl(order: string) {
+  const sep = PAYMENT_LINK.includes("?") ? "&" : "?";
+  return `${PAYMENT_LINK}${sep}client_reference_id=${encodeURIComponent(order)}`;
+}
+
+export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack, onStart, onStartPreview }: Props) {
   const id = useId();
-  const [paymentOpened, setPaymentOpened] = useState(false);
+  const [order, setOrder] = useState(newOrderId);
+  const [pay, setPay] = useState<PayState>("idle");
+  const [payError, setPayError] = useState("");
   const [csvError, setCsvError] = useState("");
   const hz = HORIZONS.find((h) => h.id === horizon)!;
   const live = asset.feed !== "none";
@@ -35,6 +58,26 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
     onCsv({ name: f.name, text: await f.text() });
   };
 
+  const openCheckout = () => {
+    setPay("pending");
+    setPayError("");
+  };
+  const retryCheckout = () => {
+    setOrder(newOrderId());
+    setPay("idle");
+    setPayError("");
+  };
+  const check = async () => {
+    setPay("checking");
+    try {
+      if (await verifyPayment(order)) onStart();
+      else setPay("unconfirmed");
+    } catch (e) {
+      setPayError(e instanceof Error ? e.message : String(e));
+      setPay("error");
+    }
+  };
+
   const sourceText =
     asset.feed === "coinbase" ? "Live daily candles and order book from Coinbase Exchange, fetched when the analysis starts."
     : asset.feed === "frankfurter" ? "Live daily reference rates from the European Central Bank (via Frankfurter), fetched when the analysis starts."
@@ -43,12 +86,12 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
   return (
     <section className="flow" aria-labelledby="flow-title">
       <Stepper current={2} />
-      <h1 id="flow-title" tabIndex={-1}>Pay and start the analysis</h1>
+      <h1 id="flow-title" tabIndex={-1}>{checkoutConnected ? "Pay and start the analysis" : "Set up your free preview"}</h1>
       <div className="panel">
         <dl className="summary-list">
           <div><dt>Asset</dt><dd><span className="num">{asset.symbol}</span> · {asset.name}</dd></div>
           <div><dt>Horizon</dt><dd>{hz.label}, {hz.span}</dd></div>
-          <div><dt>Agents</dt><dd>10 specialist agents and 1 orchestrator</dd></div>
+          <div><dt>Agents</dt><dd>{inferenceConnected ? "10 specialist agents on separate AI models and 1 orchestrator model" : `10 specialist agents and 1 orchestrator. ${PREVIEW_LABEL}: rule-based quantitative models, no AI model is called.`}</dd></div>
           <div><dt>Includes</dt><dd>Interactive dashboard, scenario paths, trading setups and a PDF report</dd></div>
           <div>
             <dt>Market data</dt>
@@ -78,27 +121,50 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
             </dd>
           </div>
         </dl>
-        <p className="total"><span>Total</span><span className="num">{formatPrice(REPORT_PRICE_USD)}</span></p>
+        <p className="total">
+          <span>Total today</span>
+          <span className="num">{formatPrice(checkoutConnected ? REPORT_PRICE_USD : 0)}</span>
+        </p>
       </div>
 
-      {checkoutConnected ? (
-        <p className="notice">Payment opens the operator's secure checkout in a new tab. Come back here when it is done to start the analysis.</p>
+      {!checkoutConnected ? (
+        <p className="notice notice-warn">Checkout is not connected on this site yet, so this report runs as a free preview. Nothing is charged. The planned price is {formatPrice(REPORT_PRICE_USD)} per report.</p>
+      ) : pay === "idle" ? (
+        <p className="notice">Payment opens the operator's secure checkout in a new tab. The analysis starts only after the payment provider confirms order <span className="num">{order.slice(0, 8)}</span>.</p>
+      ) : pay === "pending" || pay === "checking" ? (
+        <p className="notice" role="status">Waiting for payment confirmation for order <span className="num">{order.slice(0, 8)}</span>. Finish checkout in the other tab, then check the payment here.</p>
+      ) : pay === "unconfirmed" ? (
+        <p className="notice notice-error" role="alert"><strong>Payment not confirmed.</strong> The provider has no completed payment for order <span className="num">{order.slice(0, 8)}</span>. If you just paid, check again in a moment, or start a new checkout.</p>
       ) : (
-        <p className="notice notice-warn">Checkout is not connected on this site yet, so this report runs as a free preview. Nothing is charged.</p>
+        <p className="notice notice-error" role="alert"><strong>Payment not confirmed.</strong> The payment check failed ({payError}). Try again or start a new checkout.</p>
       )}
 
       <div className="actions">
-        {checkoutConnected && !paymentOpened ? (
-          <a className="btn btn-primary" href={PAYMENT_LINK} target="_blank" rel="noopener noreferrer" onClick={() => setPaymentOpened(true)} aria-disabled={!ready}>
+        {!checkoutConnected ? (
+          <button type="button" className="btn btn-primary" onClick={onStart} disabled={!ready}>Run free preview</button>
+        ) : pay === "idle" ? (
+          <a className="btn btn-primary" href={ready ? checkoutUrl(order) : undefined} target="_blank" rel="noopener noreferrer"
+            onClick={(e) => { if (!ready) { e.preventDefault(); return; } openCheckout(); }} aria-disabled={!ready}>
             Pay {formatPrice(REPORT_PRICE_USD)}
           </a>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={onStart} disabled={!ready}>
-            {checkoutConnected ? "I have paid, start the analysis" : "Run free preview"}
-          </button>
+          <>
+            <button type="button" className="btn btn-primary" onClick={check} disabled={pay === "checking"}>
+              {pay === "checking" ? "Checking payment…" : "Check payment"}
+            </button>
+            {pay !== "pending" && pay !== "checking" && (
+              <button type="button" className="btn" onClick={retryCheckout}>Start a new checkout</button>
+            )}
+          </>
         )}
         <button type="button" className="btn btn-ghost" onClick={onBack}>Change asset or horizon</button>
       </div>
+      {checkoutConnected && (
+        <p className="field-hint">
+          Want to see the method first?{" "}
+          <button type="button" className="link-button" onClick={onStartPreview}>Run a free preview with simulated prices</button>
+        </p>
+      )}
       {!ready && <p className="field-hint">Choose a CSV file or the simulated preview to continue.</p>}
     </section>
   );

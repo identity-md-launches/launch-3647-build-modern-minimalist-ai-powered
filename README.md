@@ -52,3 +52,29 @@ The interaction tests covered the 390px first screen (the main button ends at 66
 - The taste probe measures only the landing view. The report views were checked with Playwright screenshots and the overflow checks above, in Chromium only. WebKit was not run.
 - Live data depends on Coinbase and Frankfurter staying reachable and CORS-enabled. If they fail, the error state offers retry or simulated data.
 - Not investment advice. Scenario paths are not predictions.
+
+
+## Revision 2: operator settings, engine labelling and checks
+
+### Build-time settings (all optional, set as Vite env vars before `npm run build`)
+
+| Variable | Effect |
+| --- | --- |
+| `VITE_AGENT_INFERENCE_URL` | HTTPS URL of an operator-run inference proxy that holds the model keys and accepts an OpenAI-style body `{model, messages}`, answering `{choices:[{message:{content}}]}` or Anthropic-style `{content:[{text}]}`. When set, each of the ten specialists is reviewed by its own model, in parallel, and an orchestrator model writes the synthesis. Each agent row and the PDF name the model used. Without it the site is labelled **Quantitative research preview** in the page, the report, the PDF and the HTML metadata (title, description, og:title), and no AI model is called. |
+| `VITE_AGENT_MODELS` | JSON object mapping agent id (`price`, `volume`, `technical`, `patterns`, `mtf`, `context`, `fundamentals`, `sentiment`, `flow`, `risk`, `orchestrator`) to a model id. Defaults rotate the specialists across `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2`, with `claude-opus-5-5` as orchestrator. |
+| `VITE_PAYMENT_LINK` | Hosted checkout URL (for example a Stripe Payment Link). The report's order id is appended as `client_reference_id`. |
+| `VITE_PAYMENT_VERIFY_URL` | HTTPS endpoint the operator runs: `GET <url>?order=<id>` answers `{"order":"<id>","paid":true|false}` from the payment provider's own record (for example a webhook store). Paid checkout is enabled only when both payment variables are set. Opening the checkout tab never starts an analysis. Until the provider confirms that exact order, the page shows "Payment not confirmed" and offers a new checkout. |
+| `VITE_REPORT_PRICE_USD` | Report price, default 4. |
+
+Without payment settings the flow is labelled as a free preview: "Continue to free preview", "Set up your free preview", "Total today $0.00", and the step is called "Preview setup". The planned $4.00 price stays in the Pricing section.
+
+### Checks run for this revision
+
+The machine's root disk was full (0–30 MB free, filled by other workloads), so `npm ci` in the repository failed partway. Install, typecheck, tests and build therefore ran in a RAM-disk copy of the same source (`/dev/shm`), and the built `dist/` was copied back:
+
+- `npm ci`: succeeded in the RAM-disk copy
+- `tsc --noEmit`: no errors
+- `vitest run`: 3 files, 22 tests passed (`src/analysis/analysis.test.ts`, `src/analysis/revision.test.ts`, `src/components/flow.test.tsx`)
+- `npm run build`: succeeded, 1.1 MB export with relative `./assets/` URLs
+
+To repeat on a normal machine: `npm ci && npm run typecheck && npm test && npm run build`.

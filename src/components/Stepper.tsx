@@ -1,4 +1,6 @@
-const STEPS = ["Search", "Horizon", "Pay", "Analyze", "Report"];
+import { checkoutConnected } from "../config";
+
+const STEPS = ["Search", "Horizon", checkoutConnected ? "Pay" : "Preview setup", "Analyze", "Report"];
 
 export function Stepper({ current }: { current: number }) {
   return (

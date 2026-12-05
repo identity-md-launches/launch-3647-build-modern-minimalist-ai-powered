@@ -1,4 +1,5 @@
 import type { Asset, Candle, MarketData, OrderBookSnapshot } from "./types";
+import { cryptoName, pairParts } from "./catalog";
 
 const DAY = 86400;
 
@@ -21,6 +22,40 @@ export async function fetchCoinbaseCandles(productId: string, signal?: AbortSign
   return rows
     .map(([t, l, h, o, c, v]) => ({ t, o, h, l, c, v }))
     .sort((a, b) => a.t - b.t);
+}
+
+interface CbProduct { id: string; base_currency: string; quote_currency: string; status: string; trading_disabled?: boolean }
+
+const productCache = new Map<string, Promise<Asset | null>>();
+
+/**
+ * Looks a typed pair up in the Coinbase Exchange product catalog. Resolves to a
+ * live-data asset when the product exists and is online, otherwise null.
+ */
+export function resolveCoinbasePair(query: string, signal?: AbortSignal): Promise<Asset | null> {
+  const parts = pairParts(query);
+  if (!parts) return Promise.resolve(null);
+  const id = `${parts.base}-${parts.quote}`;
+  const hit = productCache.get(id);
+  if (hit) return hit;
+  const p = getJson<CbProduct>(`https://api.exchange.coinbase.com/products/${encodeURIComponent(id)}`, signal)
+    .then((prod): Asset | null => {
+      if (!prod || prod.status !== "online" || prod.trading_disabled) return null;
+      const base = prod.base_currency.toUpperCase();
+      const quote = prod.quote_currency.toUpperCase();
+      return {
+        symbol: `${base}/${quote}`,
+        name: `${cryptoName(base)} / ${cryptoName(quote)}`,
+        assetClass: "Crypto", feed: "coinbase", feedId: prod.id, quote,
+      };
+    })
+    .catch((e) => {
+      productCache.delete(id); // network errors may be transient; a 404 just repeats
+      if (e instanceof Error && / answered 404$/.test(e.message)) productCache.set(id, Promise.resolve(null));
+      return null;
+    });
+  productCache.set(id, p);
+  return p;
 }
 
 interface CbBook { bids: [string, string, number][]; asks: [string, string, number][] }
@@ -79,6 +114,14 @@ export async function fetchFxCandles(pair: string, signal?: AbortSignal): Promis
 /* ---------- CSV import (Yahoo, Stooq, broker exports) ---------- */
 
 export function parseCsv(text: string): Candle[] {
+  return parseCsvDetailed(text).candles;
+}
+
+/**
+ * Parses daily bars and reports whether open, high and low were present. When they
+ * are absent the candles carry the close in o/h/l for arithmetic only.
+ */
+export function parseCsvDetailed(text: string): { candles: Candle[]; rangeAvailable: boolean } {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length < 2) throw new Error("The file needs a header row and at least one data row.");
   const sep = lines[0].includes(";") && !lines[0].includes(",") ? ";" : ",";
@@ -92,6 +135,7 @@ export function parseCsv(text: string): Candle[] {
   const iVol = col("volume", "vol");
   if (iDate < 0 || iClose < 0) throw new Error("Columns named Date and Close are required.");
   const out: Candle[] = [];
+  let observedRange = 0;
   for (const line of lines.slice(1)) {
     const cells = line.split(sep).map((c) => c.trim().replace(/"/g, ""));
     const rawDate = cells[iDate];
@@ -100,6 +144,7 @@ export function parseCsv(text: string): Candle[] {
     const c = Number(cells[iClose]);
     if (!Number.isFinite(ms) || !Number.isFinite(c) || c <= 0) continue;
     const num = (i: number) => (i >= 0 && Number.isFinite(Number(cells[i])) && cells[i] !== "" ? Number(cells[i]) : null);
+    if (num(iOpen) !== null && num(iHigh) !== null && num(iLow) !== null) observedRange++;
     const o = num(iOpen) ?? c;
     const h = Math.max(num(iHigh) ?? Math.max(o, c), o, c);
     const l = Math.min(num(iLow) ?? Math.min(o, c), o, c);
@@ -107,7 +152,7 @@ export function parseCsv(text: string): Candle[] {
   }
   if (out.length < 30) throw new Error(`Only ${out.length} usable rows. At least 30 daily bars are needed.`);
   out.sort((a, b) => a.t - b.t);
-  return out;
+  return { candles: out, rangeAvailable: observedRange === out.length };
 }
 
 /* ---------- Simulated demo series (clearly labelled, never presented as market data) ---------- */
@@ -160,17 +205,21 @@ export interface LoadOptions {
 export async function loadMarketData(asset: Asset, opts: LoadOptions): Promise<MarketData> {
   const fetchedAt = Date.now();
   if (opts.mode === "csv") {
-    const candles = parseCsv(opts.csvText ?? "");
-    return { asset, candles, mode: "csv", source: `Your file ${opts.csvName ?? ""}`.trim(), fetchedAt, notes: ["Prices come from the file you imported and were not checked against an exchange."] };
+    const { candles, rangeAvailable } = parseCsvDetailed(opts.csvText ?? "");
+    const notes = ["Prices come from the file you imported and were not checked against an exchange."];
+    if (!rangeAvailable) notes.push("Open, high and low were absent from the imported file, so the chart shows closing prices only and candlestick and close-location signals were skipped.");
+    return { asset, candles, mode: "csv", rangeAvailable, source: `Your file ${opts.csvName ?? ""}`.trim(), fetchedAt, notes };
   }
   if (opts.mode === "simulated") {
     return {
-      asset, candles: simulateCandles(asset.symbol), mode: "simulated", source: "Simulated series", fetchedAt,
+      asset, candles: simulateCandles(asset.symbol), mode: "simulated", rangeAvailable: true, source: "Simulated series", fetchedAt,
       notes: ["Simulated prices generated in your browser to preview the report. They are not market data for this asset."],
     };
   }
   if (asset.feed === "coinbase" && asset.feedId) {
-    const benchId = asset.feedId === "BTC-USD" ? "ETH-USD" : "BTC-USD";
+    // Benchmark in the same quote currency as the asset where Coinbase lists it.
+    const [base, quote = asset.quote ?? "USD"] = asset.feedId.split("-");
+    const benchId = base === "BTC" ? `ETH-${quote}` : `BTC-${quote}`;
     const [candles, bench, book] = await Promise.all([
       fetchCoinbaseCandles(asset.feedId, opts.signal),
       fetchCoinbaseCandles(benchId, opts.signal).catch(() => null),
@@ -180,15 +229,15 @@ export async function loadMarketData(asset: Asset, opts: LoadOptions): Promise<M
     if (!bench) notes.push("Benchmark series could not be loaded, so relative strength is unavailable.");
     if (!book) notes.push("Order book snapshot could not be loaded, so order flow is unavailable.");
     return {
-      asset, candles, mode: "live", source: "Coinbase Exchange daily candles", fetchedAt,
-      benchmark: bench ? { symbol: benchId.replace("-USD", ""), candles: bench } : undefined,
+      asset, candles, mode: "live", rangeAvailable: true, source: `Coinbase Exchange daily candles (${asset.feedId})`, fetchedAt,
+      benchmark: bench ? { symbol: benchId.replace("-", "/"), candles: bench } : undefined,
       book: book ?? undefined, notes,
     };
   }
   if (asset.feed === "frankfurter" && asset.feedId) {
     const candles = await fetchFxCandles(asset.feedId, opts.signal);
     return {
-      asset, candles, mode: "live", source: "European Central Bank reference rates via Frankfurter", fetchedAt,
+      asset, candles, mode: "live", rangeAvailable: false, source: "European Central Bank reference rates via Frankfurter", fetchedAt,
       notes: ["ECB publishes one reference rate per business day, so intraday highs, lows and volume are unavailable."],
     };
   }
