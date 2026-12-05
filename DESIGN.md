@@ -1,0 +1,84 @@
+# Quorum design system
+
+Extracted from the final source (`src/styles.css`, `src/components/*`). Use it to add a page that belongs to the same product.
+
+## Overview
+
+Quorum is a single-page market-research tool for retail and semi-professional traders. The look is a dark terminal, closer to TradingView and Bloomberg than to a marketing site. It is dense but calm: flat surfaces separated by 1px borders, one blue action per view, and green/red/amber used only for market direction. Numbers use monospace with tabular figures. Prose uses the system sans. The journey is linear (Search → Horizon → Pay → Analyze → Report) and each step is its own view inside `src/App.tsx` (state `stage`, no router). On each step change, focus moves to the view's `h1` (`#flow-title` / `#hero-title`).
+
+## Colors
+
+Defined in `src/styles.css` `:root`, hex notation. Primitives (`--gray-*`, `--blue-*`, `--green-400`, `--red-400`, `--amber-400`) are never used in components. Components use the semantic roles:
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--color-bg` | `#0b0e14` | Page background, input fields |
+| `--color-surface` | `#11161f` | Panels (`.panel`) |
+| `--color-surface-raised` | `#171d28` | Buttons, notices, dropdown, badges |
+| `--color-border` | `#232b38` | Panel borders, row dividers, selected option |
+| `--color-border-strong` | `#343e4f` | Control borders (inputs, chips, horizon cards) |
+| `--color-text` | `#e7eaf0` | Headings and primary text |
+| `--color-text-secondary` | `#a3acbb` | Body copy inside panels |
+| `--color-text-muted` | `#8590a2` | Captions, labels, table headers |
+| `--color-accent-solid` / `-hover` | `#2563eb` / `#3d7bfd` | The one filled primary button per view, current-price tag |
+| `--color-accent-text` | `#8fb4ff` | Links, selected horizon border, step numbers |
+| `--color-on-accent` | `#ffffff` | Text on the accent fill |
+| `--color-focus` | `#8fb4ff` | 2px focus outline |
+| `--color-bull` / `--color-bear` / `--color-neutral` | `#26c281` / `#f2545b` / `#e3b341` | Bullish, bearish and neutral stance only, always paired with a word and a ▲ ▼ ◆ glyph |
+
+Chart series colors are local constants in `src/components/PriceChart.tsx` (`COLORS`): SMA 20 amber, SMA 50 blue, SMA 200 violet, Bollinger slate, VWAP cyan. Contrast was measured by the taste probe on the landing page only (all text at or above 4.5:1); see VALIDATION.md.
+
+## Typography
+
+- Families: `--font-sans` (system UI stack) for all text; `--font-mono` (`ui-monospace` stack) only via `.num` for prices, scores, tickers and dates in data. No web fonts are loaded.
+- Weights: 400 body, 500 labels and row names, 600 headings and key figures.
+- Scale (six sizes): `--fs-caption` 12px, `--fs-ui` 14px, `--fs-body` 16px, `--fs-title` 20px (panel `h2`), `--fs-display` 28px (view `h1`, price, verdict), `--fs-hero` 40px (landing `h1` from 960px only). The probe counted 5 sizes per width.
+- Headings: line-height 1.15, `text-wrap: balance`, tracking −0.02em at 28px and −0.03em at 40px. Paragraphs use `text-wrap: pretty`; long copy is capped at 56–75ch.
+- Inputs are 16px so iOS does not zoom. Sentence case everywhere; no uppercase labels.
+
+## Layout
+
+- Spacing tokens `--space-1`…`--space-7`: 4, 8, 12, 16, 24, 32, 48px.
+- `.shell`: max-width 1240px, 16px side padding, 24px from 720px.
+- Landing `.hero`: one column; from 960px two columns (7fr composer, 5fr agent roster).
+- Flow pages (`.flow`): one column, max 720px.
+- Report `.grid`: one column below 1024px; 12 columns above, with `.span-4/5/6/7/8/12` helpers. Order: verdict + summary, chart, agent table, consensus + scenarios, setups + catalysts, unavailable information.
+- Agent rows (`.agent-row summary`): two-line grid below 720px (name/stance/score, then bar/confidence); a single five-column row above.
+- Tables sit in `.table-wrap` (`overflow-x: auto`) so the page never scrolls sideways. Verified at 320, 390 and 1440px.
+
+## Elevation and depth
+
+The surface system is flat. Panels use a border and no shadow. The only shadow is on the open suggestion list (`.combo-list`), which floats over content: a 1px ring plus a 16px/40px drop shadow. There are no cards inside cards: within a panel, items are separated by 1px top borders (`.setup`, `.catalyst`, `.roster li`, `.run-list li`).
+
+## Shapes
+
+`--radius-sm` 6px (options, file button), `--radius-md` 10px (buttons, inputs, horizon cards, notices), `--radius-lg` 14px (panels). Chips, badges, meters and progress bars are fully rounded (999px). Notices carry a 3px left rule in the status color.
+
+## Components
+
+| Component | Source | Notes |
+| --- | --- | --- |
+| Button `.btn`, `.btn-primary`, `.btn-ghost`, `.btn-block` | `src/styles.css` | 44px minimum height, `scale: 0.96` on press, transitions name their properties (150ms, `--ease-out`). One `.btn-primary` per view. |
+| Asset combobox | `src/components/Composer.tsx` | ARIA combobox + listbox, arrow keys/Enter/Escape. Suggestions appear only after typing (`showList`), so the list never covers the main button. Inline error with `role="alert"`. |
+| Horizon selector | `Composer.tsx`, `.horizon-option` | Native radios inside a fieldset, styled as three cards. |
+| Stepper | `src/components/Stepper.tsx` | Ordered list, `aria-current="step"`. |
+| Checkout summary | `src/components/Checkout.tsx` | `dl.summary-list`, `.total`, notice explaining preview mode, CSV file input or simulated choice for assets with no feed. |
+| Run list | `src/components/Progress.tsx` | Per-agent status dots (pulse animation stops under reduced motion), `role="progressbar"`, polite live status, error notice with retry, simulated fallback and back. |
+| Panel `.panel` + `.panel-head` | `styles.css` | Title `h2` left, muted hint right. |
+| Verdict meter | `src/components/Report.tsx` | Diverging gradient (`in oklab`) with a marker, `role="img"` label. |
+| Price chart | `src/components/PriceChart.tsx` | SVG candles or line, volume pane, toggles (`.chip[aria-pressed]`) for SMA 20/50/200, Bollinger, VWAP (disabled without volume), key levels and scenarios, 3M/6M/1Y range, a pointer and keyboard (←/→/Home/End/Esc) cursor that drives a readout above the chart. |
+| Agent row | `Report.tsx`, `.agent-row` | Native `details/summary`; the diverging score bar is backed by the text score and stance. |
+| Badge `.badge`, `.badge-live`, `.badge-sim` | `styles.css` | Data mode and setup direction. |
+| PDF report | `src/pdf.ts` | jsPDF, loaded on demand when the user clicks download. |
+
+## Do's and don'ts
+
+- Do start a new view with `<section className="flow">`, a `Stepper` if it is part of the journey, and an `h1 id="flow-title" tabIndex={-1}`.
+- Do group content in `.panel` and separate rows with borders, not nested panels.
+- Do pair green/red/amber with a word and a glyph; never use them for anything except market direction.
+- Do give any number that changes `.num`.
+- Don't add a second filled button to a view; secondary actions use `.btn` or `.btn-ghost`.
+- Don't add font sizes outside the six tokens, uppercase labels, or `transition: all`.
+- Don't present simulated or imported data without its badge and source line.
+
+Recipe for one more page: add a `stage` value in `src/App.tsx`, render `<section className="flow">` with a `Stepper` and `h1`, put content in one `.panel` with `.summary-list` or `.list`, and end with an `.actions` row holding one `.btn-primary` and one `.btn-ghost`.

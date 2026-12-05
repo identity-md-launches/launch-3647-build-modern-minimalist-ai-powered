@@ -1,0 +1,11 @@
+node_modules/
+.npm/
+.cache/
+.claude/
+.idea/
+.vscode/
+test/scratch/
+artifacts/
+*.tgz
+.env
+.env.*
