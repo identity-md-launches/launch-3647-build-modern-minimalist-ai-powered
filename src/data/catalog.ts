@@ -1,13 +1,18 @@
 import type { Asset } from "./types";
+import { yahooAsset } from "./markets";
 
 const crypto = (symbol: string, name: string): Asset => ({
-  symbol, name, assetClass: "Crypto", feed: "coinbase", feedId: `${symbol}-USD`, quote: "USD",
+  symbol, name, assetClass: "Crypto", feed: "coinbase", feedId: `${symbol}-USD`, quote: "USD", tv: `COINBASE:${symbol}USD`,
+});
+const bnCrypto = (symbol: string, name: string): Asset => ({
+  symbol, name, assetClass: "Crypto", feed: "binance", feedId: `${symbol}USDT`, quote: "USDT", tv: `BINANCE:${symbol}USDT`,
 });
 const fx = (pair: string, name: string): Asset => ({
-  symbol: pair, name, assetClass: "Forex", feed: "frankfurter", feedId: pair,
+  symbol: pair, name, assetClass: "Forex", feed: "frankfurter", feedId: pair, tv: `FX_IDC:${pair.replace("/", "")}`,
 });
-const noFeed = (symbol: string, name: string, assetClass: Asset["assetClass"]): Asset => ({
-  symbol, name, assetClass, feed: "none",
+/** Listed instruments loaded from Yahoo Finance daily bars. `y` is the Yahoo symbol when it differs from the display symbol. */
+const listed = (symbol: string, name: string, assetClass: Asset["assetClass"], exchange: string, y = symbol): Asset => ({
+  ...yahooAsset(y, name, assetClass, exchange), symbol,
 });
 
 export const CATALOG: Asset[] = [
@@ -21,18 +26,28 @@ export const CATALOG: Asset[] = [
   crypto("LINK", "Chainlink"),
   crypto("LTC", "Litecoin"),
   crypto("DOT", "Polkadot"),
-  noFeed("AAPL", "Apple Inc.", "Stock"),
-  noFeed("MSFT", "Microsoft Corp.", "Stock"),
-  noFeed("NVDA", "NVIDIA Corp.", "Stock"),
-  noFeed("TSLA", "Tesla Inc.", "Stock"),
-  noFeed("AMZN", "Amazon.com Inc.", "Stock"),
-  noFeed("GOOGL", "Alphabet Inc. Class A", "Stock"),
-  noFeed("META", "Meta Platforms Inc.", "Stock"),
-  noFeed("SPY", "SPDR S&P 500 ETF", "ETF"),
-  noFeed("QQQ", "Invesco QQQ Trust", "ETF"),
-  noFeed("IWM", "iShares Russell 2000 ETF", "ETF"),
-  noFeed("GLD", "SPDR Gold Shares", "ETF"),
-  noFeed("TLT", "iShares 20+ Year Treasury Bond ETF", "ETF"),
+  bnCrypto("BNB", "BNB"),
+  bnCrypto("TRX", "TRON"),
+  bnCrypto("TON", "Toncoin"),
+  bnCrypto("SUI", "Sui"),
+  bnCrypto("PEPE", "Pepe"),
+  listed("AAPL", "Apple Inc.", "Stock", "NMS"),
+  listed("MSFT", "Microsoft Corp.", "Stock", "NMS"),
+  listed("NVDA", "NVIDIA Corp.", "Stock", "NMS"),
+  listed("TSLA", "Tesla Inc.", "Stock", "NMS"),
+  listed("AMZN", "Amazon.com Inc.", "Stock", "NMS"),
+  listed("GOOGL", "Alphabet Inc. Class A", "Stock", "NMS"),
+  listed("META", "Meta Platforms Inc.", "Stock", "NMS"),
+  listed("JPM", "JPMorgan Chase & Co.", "Stock", "NYQ"),
+  listed("BRK-B", "Berkshire Hathaway Class B", "Stock", "NYQ"),
+  listed("ASML", "ASML Holding", "Stock", "NMS"),
+  listed("MC.PA", "LVMH", "Stock", "PAR"),
+  listed("7203.T", "Toyota Motor", "Stock", "JPX"),
+  listed("SPY", "SPDR S&P 500 ETF", "ETF", "PCX"),
+  listed("QQQ", "Invesco QQQ Trust", "ETF", "NMS"),
+  listed("IWM", "iShares Russell 2000 ETF", "ETF", "PCX"),
+  listed("GLD", "SPDR Gold Shares", "ETF", "PCX"),
+  listed("TLT", "iShares 20+ Year Treasury Bond ETF", "ETF", "NMS"),
   fx("EUR/USD", "Euro / US dollar"),
   fx("GBP/USD", "British pound / US dollar"),
   fx("USD/JPY", "US dollar / Japanese yen"),
@@ -40,14 +55,17 @@ export const CATALOG: Asset[] = [
   fx("AUD/USD", "Australian dollar / US dollar"),
   fx("USD/CAD", "US dollar / Canadian dollar"),
   fx("EUR/GBP", "Euro / British pound"),
-  noFeed("XAU/USD", "Gold spot", "Commodity"),
-  noFeed("XAG/USD", "Silver spot", "Commodity"),
-  noFeed("WTI", "WTI crude oil", "Commodity"),
-  noFeed("BRENT", "Brent crude oil", "Commodity"),
-  noFeed("NG", "Natural gas", "Commodity"),
-  noFeed("HG", "Copper", "Commodity"),
-  noFeed("SPX", "S&P 500 index", "Index"),
-  noFeed("NDX", "Nasdaq 100 index", "Index"),
+  listed("XAU/USD", "Gold (COMEX front-month futures)", "Commodity", "", "GC=F"),
+  listed("XAG/USD", "Silver (COMEX front-month futures)", "Commodity", "", "SI=F"),
+  listed("WTI", "WTI crude oil futures", "Commodity", "", "CL=F"),
+  listed("BRENT", "Brent crude oil futures", "Commodity", "", "BZ=F"),
+  listed("NG", "Natural gas futures", "Commodity", "", "NG=F"),
+  listed("HG", "Copper futures", "Commodity", "", "HG=F"),
+  listed("SPX", "S&P 500 index", "Index", "", "^GSPC"),
+  listed("NDX", "Nasdaq 100 index", "Index", "", "^NDX"),
+  listed("DJI", "Dow Jones Industrial Average", "Index", "", "^DJI"),
+  listed("DAX", "DAX 40 index", "Index", "", "^GDAXI"),
+  listed("N225", "Nikkei 225 index", "Index", "", "^N225"),
 ];
 
 export function searchCatalog(query: string, limit = 8): Asset[] {
@@ -79,7 +97,13 @@ export function customAsset(query: string): Asset | null {
     const pair = `${fxMatch[1]}/${fxMatch[2]}`;
     return { symbol: pair, name: `${fxMatch[1]} / ${fxMatch[2]} reference rate`, assetClass: "Forex", feed: "frankfurter", feedId: pair };
   }
-  return { symbol: raw, name: "Custom instrument", assetClass: "Other", feed: "none" };
+  // Anything else that looks like a listed ticker (ASML, 7203.T, GC=F, ^FTSE) is tried on Yahoo
+  // Finance through the relay; pairs stay custom until an exchange confirms them.
+  if (/^[A-Z0-9^][A-Z0-9.^=\-]{0,14}$/.test(raw) && !raw.includes("/") && !/^[A-Z0-9]+-[A-Z]{3,4}$/.test(raw)) {
+    const a = yahooAsset(raw, "Listed instrument (Yahoo Finance)", "Other");
+    if (a.feed !== "none") return a;
+  }
+  return { symbol: raw, name: "Custom instrument", assetClass: "Other", feed: "none", tv: raw.replace(/[/-]/g, "") };
 }
 
 /**

@@ -1,16 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CATALOG, customAsset, pairParts, searchCatalog } from "../data/catalog";
 import { resolveCoinbasePair, type PairLookup } from "../data/providers";
+import { searchMarkets } from "../data/markets";
 import { HORIZONS, type Asset, type Horizon } from "../data/types";
 import { REPORT_PRICE_USD, checkoutConnected, formatPrice } from "../config";
 
-interface Props {
-  asset: Asset | null;
-  horizon: Horizon;
-  onAsset: (a: Asset | null) => void;
-  onHorizon: (h: Horizon) => void;
-  onContinue: () => void;
-}
 
 /** A typed pair (BTC/EUR, ETH-BTC) that is not a catalogue symbol or forex pair is checked against Coinbase. */
 function needsPairLookup(q: string) {
@@ -21,7 +15,20 @@ const PENDING_MSG = "Checking Coinbase for this pair… Continue once the check 
 
 export const feedLabel = (a: Asset) => (a.feed === "none" ? "CSV or demo" : "Live data");
 
-export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Props) {
+/** CSS modifier for an asset-class chip; each class has its own hue (see DESIGN.md). */
+export const classKey = (a: Asset) => a.assetClass.toLowerCase();
+
+interface Props {
+  asset: Asset | null;
+  horizon: Horizon;
+  onAsset: (a: Asset | null) => void;
+  onHorizon: (h: Horizon) => void;
+  onContinue: () => void;
+  /** Bumped by the watchlist to put a picked asset into the field. */
+  pickNonce?: number;
+}
+
+export function Composer({ asset, horizon, onAsset, onHorizon, onContinue, pickNonce = 0 }: Props) {
   const id = useId();
   const [query, setQuery] = useState(asset?.symbol ?? "");
   const [open, setOpen] = useState(false);
@@ -35,6 +42,27 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
   const [retry, setRetry] = useState(0);
   const q = query.trim().toUpperCase();
   const needsLookup = needsPairLookup(q);
+  // Remote search across Binance, Yahoo Finance and CoinGecko, for anything the built-in list misses.
+  const [remote, setRemote] = useState<{ q: string; items: Asset[] } | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    if (pickNonce && asset) setQuery(asset.symbol);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickNonce]);
+
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2 || (asset && asset.symbol.toLowerCase() === term.toLowerCase())) { setSearching(false); return; }
+    const ctrl = new AbortController();
+    setSearching(true);
+    const timer = setTimeout(() => {
+      searchMarkets(term, ctrl.signal).then((items) => {
+        if (!ctrl.signal.aborted) { setRemote({ q: term, items }); setSearching(false); }
+      }).catch(() => { if (!ctrl.signal.aborted) setSearching(false); });
+    }, 300);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [query, asset]);
 
   useEffect(() => {
     if (!needsPairLookup(q)) return;
@@ -56,14 +84,17 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
   // The "still checking" message clears itself once Coinbase answers.
   useEffect(() => { if (!pending) setError((e) => (e === PENDING_MSG ? "" : e)); }, [pending]);
 
+  const remoteItems = remote && remote.q === query.trim() ? remote.items : [];
   const options = useMemo(() => {
-    const found = searchCatalog(query);
+    const local = searchCatalog(query);
+    const seen = new Set(local.map((a) => a.symbol));
+    const found = [...local, ...remoteItems.filter((a) => !seen.has(a.symbol) && (seen.add(a.symbol), true))].slice(0, 14);
     const exact = found.some((a) => a.symbol.toLowerCase() === query.trim().toLowerCase());
     if (pairAsset) return [pairAsset, ...found.filter((a) => a.symbol !== pairAsset.symbol)];
     if (pending) return found;
     const custom = query.trim() && !exact ? customAsset(query) : null;
     return custom ? [...found, custom] : found;
-  }, [query, pairAsset, pending]);
+  }, [query, pairAsset, pending, remoteItems]);
 
   // Keep the keyboard-highlighted option visible inside the scrolling list.
   useEffect(() => {
@@ -135,7 +166,7 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
             autoComplete="off"
             autoCapitalize="characters"
             spellCheck={false}
-            placeholder="BTC, AAPL, EUR/USD, gold…"
+            placeholder="AAPL, Toyota, PEPE, EUR/USD, gold…"
             aria-expanded={showList}
             aria-controls={listId}
             aria-autocomplete="list"
@@ -169,7 +200,7 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
                 >
                   <span className="sym">{a.symbol}</span>
                   <span className="name">{a.name}</span>
-                  <span className={`tag ${a.feed !== "none" ? "tag-live" : ""}`}>{a.assetClass} · {feedLabel(a)}</span>
+                  <span className={`tag ${a.feed !== "none" ? "tag-live" : ""}`}><span className={`class-chip class-${classKey(a)}`}>{a.assetClass}</span> · {feedLabel(a)}</span>
                 </li>
               ))}
             </ul>
@@ -191,10 +222,10 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
         ) : asset ? (
           <p className="selected-asset" id={`${id}-hint`}>
             <span>{asset.name}</span>
-            <span className={`tag ${asset.feed !== "none" ? "tag-live" : ""}`}>{asset.assetClass} · {feedLabel(asset)}</span>
+            <span className={`tag ${asset.feed !== "none" ? "tag-live" : ""}`}><span className={`class-chip class-${classKey(asset)}`}>{asset.assetClass}</span> · {feedLabel(asset)}</span>
           </p>
         ) : (
-          <p className="field-hint" id={`${id}-hint`}>Stocks, ETFs, crypto, forex, commodities or any ticker.</p>
+          <p className="field-hint" id={`${id}-hint`} role="status">{searching ? "Searching exchanges and Yahoo Finance…" : "Type a ticker or a name: stocks on any exchange, ETFs, indices, futures, crypto or forex."}</p>
         )}
       </div>
 

@@ -24,7 +24,7 @@ describe("free preview copy when checkout is not connected", () => {
   it("says what the next click does and that it costs $0.00", async () => {
     const App = await loadApp();
     render(<App pace={0} />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Preview a market report");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Institutional market reports, on demand");
     expect(screen.getByText("Free preview today").nextSibling?.textContent).toBe("$0.00");
     await userEvent.click(screen.getByRole("button", { name: "Continue to free preview" }));
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Set up your free preview");
@@ -78,7 +78,7 @@ describe("simulated fallback is per run", () => {
     await screen.findByRole("button", { name: "Download PDF report" }, { timeout: 4000 });
     expect(screen.getByText("Simulated data, not market prices")).toBeTruthy();
     await userEvent.click(screen.getByRole("link", { name: "New analysis" }));
-    expect(screen.getByText(/Crypto · Live data/)).toBeTruthy();
+    expect(document.querySelector(".selected-asset")!.textContent).toMatch(/Crypto · Live data/);
     await userEvent.click(screen.getByRole("button", { name: "Continue to free preview" }));
     expect(screen.getByText(/Live daily candles and order book from Coinbase Exchange/)).toBeTruthy();
     expect(screen.queryByText(/No keyless live feed/)).toBeNull();

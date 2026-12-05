@@ -67,3 +67,16 @@ export const PREVIEW_LABEL = "Quantitative research preview";
 
 export const formatPrice = (usd: number) =>
   usd.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+/**
+ * Relay for Yahoo Finance (stocks, ETFs, indices, futures), which sends no CORS headers.
+ * VITE_MARKET_DATA_URL is the operator's own relay: either a prefix the encoded Yahoo URL
+ * is appended to, or a template containing {url}. proxy/market-relay.worker.js is a
+ * ready Cloudflare Worker. Unset, the public allorigins relay is used; "off" disables
+ * Yahoo, and those assets fall back to CSV import or simulated preview.
+ */
+const RELAY_RAW = (import.meta.env.VITE_MARKET_DATA_URL ?? "").trim();
+export const MARKET_RELAY: string = RELAY_RAW === "off" ? "" : RELAY_RAW.startsWith("https://") ? RELAY_RAW : "https://api.allorigins.win/raw?url=";
+export const relayEnabled = MARKET_RELAY !== "";
+/** True while the default public relay is in use, so the interface can say so. */
+export const publicRelay = relayEnabled && !RELAY_RAW.startsWith("https://");

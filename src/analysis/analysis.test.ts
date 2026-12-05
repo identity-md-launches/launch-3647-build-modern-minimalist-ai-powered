@@ -73,6 +73,7 @@ describe("data", () => {
     // Pairs are resolved against the Coinbase product catalog in the search box; offline they stay custom.
     expect(customAsset("PEPE-USD")).toMatchObject({ feed: "none" });
     expect(pairParts("PEPE-USD")).toEqual({ base: "PEPE", quote: "USD" });
-    expect(customAsset("ASML")).toMatchObject({ feed: "none" });
+    expect(customAsset("ASML")).toMatchObject({ feed: "yahoo", feedId: "ASML" });
+    expect(customAsset("GC=F")).toMatchObject({ feed: "yahoo", tv: "COMEX:GC1!" });
   });
 });

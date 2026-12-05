@@ -8,13 +8,14 @@ import { Composer } from "./components/Composer";
 import { LandingInfo, Roster } from "./components/Landing";
 import { Progress } from "./components/Progress";
 import { Report } from "./components/Report";
+import { Markets } from "./components/Markets";
 
 type Stage = "compose" | "pay" | "analyze" | "report";
 
 function Logo() {
   return (
     <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="#2563eb" />
+      <rect width="32" height="32" rx="8" fill="#1d4ed8" />
       <path d="M7 21l6-6 4 4 8-9" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx="25" cy="10" r="2.5" fill="#fff" />
     </svg>
@@ -40,6 +41,8 @@ export default function App({ pace }: { pace?: number }) {
   const currentKey = asset ? keyOf(asset, horizon) : "";
   const paidHere = !!paid && paid.key === currentKey;
   const first = useRef(true);
+  const [pickNonce, setPickNonce] = useState(0);
+  const pick = (a: Asset) => { setAsset(a); setPickNonce((n) => n + 1); };
 
   useEffect(() => {
     if (first.current) { first.current = false; return; }
@@ -72,6 +75,7 @@ export default function App({ pace }: { pace?: number }) {
           <nav className="header-nav" aria-label="Site">
             {stage === "compose" ? (
               <>
+                <a href="#markets">Markets</a>
                 <a href="#method">Method</a>
                 <a href="#pricing">Pricing</a>
               </>
@@ -85,13 +89,13 @@ export default function App({ pace }: { pace?: number }) {
         {stage === "compose" && (
           <>
             <div className="hero">
-              <div>
+              <div className="hero-main">
                 <div className="hero-copy">
-                  <h1 id="hero-title" tabIndex={-1}>{checkoutConnected ? `A ten-agent market report for ${formatPrice(REPORT_PRICE_USD).replace(".00", "")}` : "Preview a market report"}</h1>
-                  <p className="hero-lead">Search any stock, coin, currency or commodity, pick a horizon, and ten specialist agents plus an orchestrator write you an institutional-style assessment.</p>
-                  {!inferenceConnected && <p className="mode-note"><span className="badge badge-sim">{PREVIEW_LABEL}</span> Agents use rule-based quantitative models in your browser. No AI model is called yet.</p>}
+                  <h1 id="hero-title" tabIndex={-1}>{checkoutConnected ? `Market reports for ${formatPrice(REPORT_PRICE_USD).replace(".00", "")}` : "Institutional market reports, on demand"}</h1>
+                  <p className="hero-lead">Pick any stock, coin, currency or commodity and ten specialist agents grade it for you.</p>
                 </div>
-                <Composer asset={asset} horizon={horizon} onAsset={setAsset} onHorizon={setHorizon} onContinue={toCheckout} />
+                <Composer asset={asset} horizon={horizon} onAsset={setAsset} onHorizon={setHorizon} onContinue={toCheckout} pickNonce={pickNonce} />
+                {!inferenceConnected && <p className="mode-note"><span className="badge badge-sim">{PREVIEW_LABEL}</span> Rule-based agents, no AI model yet.</p>}
                 {paid && (
                   <div className="notice" style={{ marginTop: "var(--space-3)" }} role="status">
                     <p><strong>Paid report waiting:</strong> order <span className="num">{paid.order.slice(0, 8)}</span> for <span className="num">{paid.asset.symbol}</span> · {HORIZONS.find((h) => h.id === paid.horizon)!.label} has not been delivered yet. Continuing with a different asset or horizon starts a new order.</p>
@@ -99,7 +103,10 @@ export default function App({ pace }: { pace?: number }) {
                   </div>
                 )}
               </div>
-              <Roster />
+              <div className="hero-side">
+                <Markets selected={asset} onPick={pick} />
+                <Roster />
+              </div>
             </div>
             <LandingInfo />
           </>
@@ -126,7 +133,7 @@ export default function App({ pace }: { pace?: number }) {
       </main>
       <footer className="site-footer">
         <div className="shell">
-          <p>Quorum produces {inferenceConnected ? "AI-assisted" : "quantitative, rule-based"} research for education. It is not investment advice. Scenario paths describe possibilities under stated assumptions and are not predictions. Market data: Coinbase Exchange and European Central Bank reference rates via Frankfurter, each timestamped in the report.</p>
+          <p>Quorum produces {inferenceConnected ? "AI-assisted" : "quantitative, rule-based"} research for education. It is not investment advice. Scenario paths describe possibilities under stated assumptions and are not predictions. Market data: Coinbase Exchange, Binance, Yahoo Finance (through a relay) and European Central Bank reference rates via Frankfurter, each timestamped in the report. Charts and technical ratings by TradingView.</p>
         </div>
       </footer>
     </>

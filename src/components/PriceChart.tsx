@@ -10,14 +10,14 @@ const RANGES = [
 ] as const;
 
 const COLORS = {
-  sma20: "#e3b341",
-  sma50: "#8fb4ff",
-  sma200: "#c792ea",
-  bb: "#5c6b82",
-  vwap: "#4dd0e1",
+  sma20: "#b45309",
+  sma50: "#2563eb",
+  sma200: "#7c3aed",
+  bb: "#94a3b8",
+  vwap: "#0e7490",
   bull: "var(--color-bull)",
   bear: "var(--color-bear)",
-  base: "#e7eaf0",
+  base: "#334155",
 };
 
 const OVERLAYS: { id: Overlay; label: string; color: string }[] = [
@@ -26,7 +26,7 @@ const OVERLAYS: { id: Overlay; label: string; color: string }[] = [
   { id: "sma200", label: "SMA 200", color: COLORS.sma200 },
   { id: "bb", label: "Bollinger", color: COLORS.bb },
   { id: "vwap", label: "VWAP 20", color: COLORS.vwap },
-  { id: "levels", label: "Key levels", color: "#a3acbb" },
+  { id: "levels", label: "Key levels", color: "#64748b" },
   { id: "scenarios", label: "Scenarios", color: COLORS.base },
 ];
 
@@ -227,20 +227,20 @@ export function PriceChart({ report }: { report: Report }) {
         <svg viewBox={`0 0 ${width} ${height}`} height={height} onPointerMove={onMove} onPointerDown={onDown} onPointerLeave={onLeave} aria-hidden="true">
           {visibleTicks.map((v) => (
             <g key={v}>
-              <line x1={pad.l} x2={pad.l + plotW} y1={y(v)} y2={y(v)} stroke="#1c2330" />
-              <text x={width - 8} y={y(v) + 4} fontSize="12" fill="#8590a2" className="num" textAnchor="end">{fmtPrice(v)}</text>
+              <line x1={pad.l} x2={pad.l + plotW} y1={y(v)} y2={y(v)} stroke="#e2e8f0" />
+              <text x={width - 8} y={y(v) + 4} fontSize="12" fill="#556275" className="num" textAnchor="end">{fmtPrice(v)}</text>
             </g>
           ))}
           {monthTicks.map((t) => (
-            <text key={t} x={x(t)} y={height - 6} fontSize="12" fill="#8590a2" textAnchor="middle">
+            <text key={t} x={x(t)} y={height - 6} fontSize="12" fill="#556275" textAnchor="middle">
               {new Date(t * 1000).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })}
             </text>
           ))}
           {showScen && (
             <g>
-              <rect x={x(lastT)} y={pad.t} width={x(endT) - x(lastT)} height={priceH} fill="rgb(143 180 255 / 0.04)" />
-              <line x1={x(lastT)} x2={x(lastT)} y1={pad.t} y2={pad.t + priceH} stroke="#343e4f" strokeDasharray="3 3" />
-              <path d={band} fill="rgb(143 180 255 / 0.08)" />
+              <rect x={x(lastT)} y={pad.t} width={x(endT) - x(lastT)} height={priceH} fill="rgb(29 78 216 / 0.03)" />
+              <line x1={x(lastT)} x2={x(lastT)} y1={pad.t} y2={pad.t + priceH} stroke="#cbd5e1" strokeDasharray="3 3" />
+              <path d={band} fill="rgb(29 78 216 / 0.07)" />
               <path d={scenLine("bull")} fill="none" stroke={COLORS.bull} strokeWidth="1.5" strokeDasharray="5 4" />
               <path d={scenLine("base")} fill="none" stroke={COLORS.base} strokeWidth="1.5" strokeDasharray="5 4" />
               <path d={scenLine("bear")} fill="none" stroke={COLORS.bear} strokeWidth="1.5" strokeDasharray="5 4" />
@@ -253,11 +253,11 @@ export function PriceChart({ report }: { report: Report }) {
           )}
           {hasVolume && vis.map((b, i) => (
             <rect key={`v${b.t}`} x={x(b.t) - barW / 2} y={yv(b.v ?? 0)} width={barW} height={volTop + volH - yv(b.v ?? 0)}
-              fill={b.c >= (i ? vis[i - 1].c : b.o) ? "rgb(38 194 129 / 0.35)" : "rgb(242 84 91 / 0.35)"} />
+              fill={b.c >= (i ? vis[i - 1].c : b.o) ? "rgb(4 120 87 / 0.28)" : "rgb(196 35 28 / 0.28)"} />
           ))}
           {hasRange ? vis.map((b) => {
             const up = b.c >= b.o;
-            const col = up ? "#26c281" : "#f2545b";
+            const col = up ? "#059669" : "#dc2626";
             return (
               <g key={b.t}>
                 <line x1={x(b.t)} x2={x(b.t)} y1={y(b.h)} y2={y(b.l)} stroke={col} strokeWidth="1" />
@@ -265,7 +265,7 @@ export function PriceChart({ report }: { report: Report }) {
               </g>
             );
           }) : (
-            <path d={vis.map((b, i) => `${i ? "L" : "M"}${x(b.t).toFixed(1)},${y(b.c).toFixed(1)}`).join("")} fill="none" stroke="#8fb4ff" strokeWidth="1.5" />
+            <path d={vis.map((b, i) => `${i ? "L" : "M"}${x(b.t).toFixed(1)},${y(b.c).toFixed(1)}`).join("")} fill="none" stroke="#1d4ed8" strokeWidth="1.5" />
           )}
           {on.has("sma20") && <path d={line(series.sma20)} fill="none" stroke={COLORS.sma20} strokeWidth="1.25" />}
           {on.has("sma50") && <path d={line(series.sma50)} fill="none" stroke={COLORS.sma50} strokeWidth="1.25" />}
@@ -273,9 +273,9 @@ export function PriceChart({ report }: { report: Report }) {
           {on.has("vwap") && hasVolume && <path d={line(series.vwap)} fill="none" stroke={COLORS.vwap} strokeWidth="1.25" />}
           {on.has("levels") && (() => {
             const levels: LevelInput[] = [
-              { v: report.levels.resistance, c: "#f2545b", label: "Resistance", below: false },
-              { v: report.levels.support, c: "#26c281", label: "Support", below: false },
-              { v: report.levels.invalidation, c: "#e3b341", label: "Invalidation", below: true },
+              { v: report.levels.resistance, c: "#c4231c", label: "Resistance", below: false },
+              { v: report.levels.support, c: "#047857", label: "Support", below: false },
+              { v: report.levels.invalidation, c: "#995308", label: "Invalidation", below: true },
             ];
             return (
               <g>
@@ -283,18 +283,18 @@ export function PriceChart({ report }: { report: Report }) {
                   <line key={l.label} x1={pad.l} x2={pad.l + plotW} y1={y(l.v)} y2={y(l.v)} stroke={l.c} strokeDasharray="6 4" strokeWidth="1" opacity="0.8" />
                 ))}
                 {layoutLevelLabels(levels, y).map((t) => (
-                  <text key={t.text} x={pad.l + 6} y={t.y} fontSize="12" fill={t.color} paintOrder="stroke" stroke="#11161f" strokeWidth="3">{t.text}</text>
+                  <text key={t.text} x={pad.l + 6} y={t.y} fontSize="12" fill={t.color} paintOrder="stroke" stroke="#ffffff" strokeWidth="3">{t.text}</text>
                 ))}
               </g>
             );
           })()}
           <g>
-            <line x1={pad.l} x2={pad.l + plotW} y1={y(report.price)} y2={y(report.price)} stroke="#e7eaf0" strokeWidth="0.75" strokeDasharray="1 3" />
-            <rect x={width - pad.r + 2} y={y(report.price) - 9} width={pad.r - 2} height="18" rx="3" fill="#2563eb" />
+            <line x1={pad.l} x2={pad.l + plotW} y1={y(report.price)} y2={y(report.price)} stroke="#94a3b8" strokeWidth="0.75" strokeDasharray="1 3" />
+            <rect x={width - pad.r + 2} y={y(report.price) - 9} width={pad.r - 2} height="18" rx="3" fill="#1d4ed8" />
             <text x={width - 8} y={y(report.price) + 4} fontSize="12" fill="#ffffff" className="num" textAnchor="end">{fmtPrice(report.price)}</text>
           </g>
           {curT !== null && (
-            <line x1={x(curT)} x2={x(curT)} y1={pad.t} y2={height - pad.b} stroke="#a3acbb" strokeWidth="1" strokeDasharray="2 2" />
+            <line x1={x(curT)} x2={x(curT)} y1={pad.t} y2={height - pad.b} stroke="#64748b" strokeWidth="1" strokeDasharray="2 2" />
           )}
         </svg>
       </div>
@@ -325,7 +325,7 @@ export function layoutLevelLabels(levels: LevelInput[], y: (p: number) => number
     const names = ls.map((l, i) => (i ? l.label.toLowerCase() : l.label)).join(" / ");
     const below = ls.every((l) => l.below);
     const py = y(ls[0].v);
-    return { text: `${names} ${price}`, color: ls.length > 1 ? "#e7eaf0" : ls[0].c, y: below ? py + LABEL_STEP : py - 5 };
+    return { text: `${names} ${price}`, color: ls.length > 1 ? "#334155" : ls[0].c, y: below ? py + LABEL_STEP : py - 5 };
   });
   labels.sort((a, b) => a.y - b.y);
   for (let i = 1; i < labels.length; i++) {

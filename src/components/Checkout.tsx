@@ -1,6 +1,7 @@
 import { useId, useState, type ChangeEvent } from "react";
 import { HORIZONS, type Asset, type Horizon } from "../data/types";
-import { PAYMENT_LINK, PAYMENT_VERIFY_URL, PREVIEW_LABEL, REPORT_PRICE_USD, checkoutConnected, formatPrice, inferenceConnected } from "../config";
+import { PAYMENT_LINK, PAYMENT_VERIFY_URL, PREVIEW_LABEL, REPORT_PRICE_USD, checkoutConnected, formatPrice, inferenceConnected, publicRelay } from "../config";
+import { TradingViewWidget } from "./TradingView";
 import { Stepper } from "./Stepper";
 import { parseCsvDetailed } from "../data/providers";
 import { MIN_BARS } from "../analysis/orchestrator";
@@ -99,6 +100,8 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, order, 
 
   const sourceText =
     asset.feed === "coinbase" ? "Live daily candles and order book from Coinbase Exchange, fetched when the analysis starts."
+    : asset.feed === "binance" ? "Live daily candles and order book from Binance spot, fetched when the analysis starts."
+    : asset.feed === "yahoo" ? `Daily bars from Yahoo Finance${publicRelay ? " through the public allorigins relay" : " through the operator's relay"}, fetched when the analysis starts.`
     : asset.feed === "frankfurter" ? "Live daily reference rates from the European Central Bank (via Frankfurter), fetched when the analysis starts."
     : null;
 
@@ -140,6 +143,12 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, order, 
             </dd>
           </div>
         </dl>
+        {asset.tv && (
+          <details className="tv-details">
+            <summary>Check the chart on TradingView</summary>
+            <TradingViewWidget symbol={asset.tv} kind="advanced-chart" title={`TradingView chart for ${asset.symbol}`} height={360} />
+          </details>
+        )}
         <p className="total">
           <span>Total today</span>
           <span className="num">{formatPrice(checkoutConnected ? REPORT_PRICE_USD : 0)}</span>

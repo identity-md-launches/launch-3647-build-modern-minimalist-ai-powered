@@ -46,6 +46,8 @@ describe("finding b3f84a16: a confirmed payment survives a data correction", () 
   it("refuses a short CSV before payment", async () => {
     vi.stubEnv("VITE_PAYMENT_LINK", "https://pay.example.test/link");
     vi.stubEnv("VITE_PAYMENT_VERIFY_URL", "https://verify.example.test/check");
+    // With the Yahoo relay switched off, listed stocks fall back to CSV import.
+    vi.stubEnv("VITE_MARKET_DATA_URL", "off");
     vi.stubGlobal("fetch", vi.fn(async () => json({}, 503)));
     const App = await loadApp();
     render(<App pace={0} />);

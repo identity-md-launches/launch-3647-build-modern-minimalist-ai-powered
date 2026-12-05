@@ -1,16 +1,18 @@
 export type AssetClass = "Crypto" | "Stock" | "ETF" | "Forex" | "Commodity" | "Index" | "Other";
 
-export type Feed = "coinbase" | "frankfurter" | "none";
+export type Feed = "coinbase" | "binance" | "frankfurter" | "yahoo" | "none";
 
 export interface Asset {
   symbol: string;
   name: string;
   assetClass: AssetClass;
   feed: Feed;
-  /** Provider-specific id: Coinbase product id or "EUR/USD" for Frankfurter. */
+  /** Provider-specific id: Coinbase product id, Binance symbol, Yahoo symbol or "EUR/USD" for Frankfurter. */
   feedId?: string;
   /** Quote currency of a crypto pair (Coinbase), for example "USD" or "EUR". */
   quote?: string;
+  /** TradingView symbol for the embedded chart and technicals, for example "NASDAQ:AAPL". */
+  tv?: string;
 }
 
 export interface Candle {

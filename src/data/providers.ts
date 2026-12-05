@@ -1,5 +1,7 @@
 import type { Asset, Candle, MarketData, OrderBookSnapshot } from "./types";
 import { cryptoName, pairParts } from "./catalog";
+import { fetchBinanceBook, fetchBinanceCandles, fetchYahooCandles } from "./markets";
+import { publicRelay } from "../config";
 
 const DAY = 86400;
 
@@ -62,7 +64,7 @@ export function resolveCoinbasePair(query: string, signal?: AbortSignal): Promis
         asset: {
           symbol: `${base}/${quote}`,
           name: `${cryptoName(base)} / ${cryptoName(quote)}`,
-          assetClass: "Crypto", feed: "coinbase", feedId: prod.id, quote,
+          assetClass: "Crypto", feed: "coinbase", feedId: prod.id, quote, tv: `COINBASE:${base}${quote}`,
         },
       };
     })
@@ -252,6 +254,42 @@ export async function loadMarketData(asset: Asset, opts: LoadOptions): Promise<M
       book: book ?? undefined, notes,
     };
   }
+  if (asset.feed === "binance" && asset.feedId) {
+    const quote = asset.quote ?? "USDT";
+    const benchId = asset.feedId.startsWith("BTC") ? `ETH${quote}` : `BTC${quote}`;
+    const [candles, bench, raw] = await Promise.all([
+      fetchBinanceCandles(asset.feedId, opts.signal),
+      fetchBinanceCandles(benchId, opts.signal).catch(() => null),
+      fetchBinanceBook(asset.feedId, opts.signal).catch(() => null),
+    ]);
+    const notes = [] as string[];
+    if (!bench) notes.push("Benchmark series could not be loaded, so relative strength is unavailable.");
+    if (!raw) notes.push("Order book snapshot could not be loaded, so order flow is unavailable.");
+    return {
+      asset, candles, mode: "live", rangeAvailable: true, source: `Binance spot daily candles (${asset.feedId})`, fetchedAt,
+      benchmark: bench ? { symbol: `${benchId.slice(0, 3)}/${quote}`, candles: bench } : undefined,
+      book: raw ? summariseBook(raw.bids, raw.asks) : undefined, notes,
+    };
+  }
+  if (asset.feed === "yahoo" && asset.feedId) {
+    // Equities and ETFs are measured against the S&P 500; the index itself against the Nasdaq 100.
+    const benchSym = asset.feedId === "^GSPC" ? "^NDX" : "^GSPC";
+    const [main, bench] = await Promise.all([
+      fetchYahooCandles(asset.feedId, opts.signal),
+      fetchYahooCandles(benchSym, opts.signal).catch(() => null),
+    ]);
+    const notes = [] as string[];
+    if (publicRelay) notes.push("Daily bars were fetched through a public relay (allorigins) because Yahoo Finance does not allow direct browser requests. The operator can set its own relay.");
+    if (!main.hasVolume) notes.push("This series reports no traded volume, so volume-based signals were skipped.");
+    if (!bench) notes.push("Benchmark series could not be loaded, so relative strength is unavailable.");
+    notes.push("No order book is available for this instrument, so order flow is unavailable.");
+    return {
+      asset: { ...asset, quote: asset.quote ?? main.currency }, candles: main.candles, mode: "live", rangeAvailable: true,
+      source: `Yahoo Finance daily bars (${asset.feedId}${main.currency ? `, ${main.currency}` : ""})`, fetchedAt,
+      benchmark: bench ? { symbol: benchSym === "^GSPC" ? "S&P 500" : "Nasdaq 100", candles: bench.candles } : undefined,
+      notes,
+    };
+  }
   if (asset.feed === "frankfurter" && asset.feedId) {
     const candles = await fetchFxCandles(asset.feedId, opts.signal);
     return {
@@ -259,5 +297,5 @@ export async function loadMarketData(asset: Asset, opts: LoadOptions): Promise<M
       notes: ["ECB publishes one reference rate per business day, so intraday highs, lows and volume are unavailable."],
     };
   }
-  throw new Error(`No keyless live feed covers ${asset.symbol}. Import a CSV or preview with simulated data.`);
+  throw new Error(`No live feed covers ${asset.symbol}. Import a CSV or preview with simulated data.`);
 }

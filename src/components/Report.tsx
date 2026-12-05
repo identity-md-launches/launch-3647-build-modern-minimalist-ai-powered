@@ -7,6 +7,7 @@ import { engineBadge, engineSentence } from "../analysis/orchestrator";
 import { downloadPdf } from "../pdf";
 import { PriceChart } from "./PriceChart";
 import { stanceClass } from "./Progress";
+import { TradingViewWidget } from "./TradingView";
 
 const utc = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 const arrow = (s: string) => (s === "Bullish" ? "▲" : s === "Bearish" ? "▼" : s === "Neutral" ? "◆" : "○");
@@ -94,6 +95,20 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
           <div className="panel-head"><h2 id="chart-title">Price chart and scenario paths</h2><p>Hover, tap or use arrow keys to read values</p></div>
           <PriceChart report={report} />
         </section>
+
+        {report.data.asset.tv && (
+          <>
+            <section className="panel span-8" aria-labelledby="tv-title">
+              <div className="panel-head"><h2 id="tv-title">TradingView chart</h2><p>Live market chart for {report.data.asset.tv}</p></div>
+              <TradingViewWidget symbol={report.data.asset.tv} kind="advanced-chart" title={`TradingView chart for ${report.data.asset.symbol}`} />
+            </section>
+            <section className="panel span-4" aria-labelledby="tvta-title">
+              <div className="panel-head"><h2 id="tvta-title">Outside rating</h2><p>TradingView technicals</p></div>
+              <TradingViewWidget symbol={report.data.asset.tv} kind="technical-analysis" title={`TradingView technical rating for ${report.data.asset.symbol}`} height={420} />
+              <p className="caption">An independent read from TradingView's own indicators. Compare it with the swarm's verdict; it is not part of the score.</p>
+            </section>
+          </>
+        )}
 
         <section className="panel span-12" aria-labelledby="agents-title">
           <div className="panel-head"><h2 id="agents-title">Agent scores</h2><p>Open a row for the agent's findings</p></div>
