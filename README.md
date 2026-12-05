@@ -78,3 +78,28 @@ The machine's root disk was full (0–30 MB free, filled by other workloads), so
 - `npm run build`: succeeded, 1.1 MB export with relative `./assets/` URLs
 
 To repeat on a normal machine: `npm ci && npm run typecheck && npm test && npm run build`.
+
+
+## Revision 3: payment resume, live progress, pair lookup, chart labels, coverage labels
+
+Checks run for this revision, in the repository after `npm ci`:
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Typecheck | `npm run typecheck` | passed |
+| Unit and interaction tests | `npm test` | 33/33 passed (4 files, including `src/components/findings.test.tsx`) |
+| Production build | `npm run build` | passed, relative `./assets/` URLs |
+| Design probe | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 16/16 checks passed at 320/390/1440 |
+| Rendered checks at 390×844 (Chromium) | scratch Playwright script against `dist/` | 7/7 passed |
+
+What changed for visitors:
+
+- A confirmed payment now lasts until its report is delivered. If an analysis fails, Back reopens data setup with **Resume paid analysis**, and no second payment is taken.
+- An imported CSV with fewer than 60 daily bars is refused before payment.
+- Each agent row in the progress view shows that agent's own status and score. The orchestrator reads "Cross-checking" while its synthesis runs. The bar reaches 100% only when the report is ready.
+- While Coinbase is still being checked for a typed pair such as BTC/EUR, the search will not fall back to CSV.
+- Equal support and resistance levels share one chart label.
+- Statistics computed from less than a year of data say how much data they used.
+- The report and PDF name the model that wrote an AI synthesis.
+
+Details are in [VALIDATION.md](VALIDATION.md).

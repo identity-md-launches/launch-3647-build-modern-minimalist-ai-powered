@@ -3,6 +3,7 @@ import type { Report as R } from "../analysis/orchestrator";
 import { fmtPct, fmtPrice } from "../analysis/indicators";
 import { HORIZONS } from "../data/types";
 import { PREVIEW_LABEL } from "../config";
+import { engineBadge, engineSentence } from "../analysis/orchestrator";
 import { downloadPdf } from "../pdf";
 import { PriceChart } from "./PriceChart";
 import { stanceClass } from "./Progress";
@@ -47,8 +48,8 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
           <span className={`badge ${data.mode === "live" ? "badge-live" : "badge-sim"}`}>
             {data.mode === "live" ? "Live data" : data.mode === "csv" ? "Imported data" : "Simulated data, not market prices"}
           </span>
-          <span className={`badge ${report.engine.mode === "model" ? "badge-live" : "badge-sim"}`}>
-            {report.engine.mode === "model" ? "AI model review" : PREVIEW_LABEL}
+          <span className={`badge ${report.engine.mode !== "quant" ? "badge-live" : "badge-sim"}`} title={engineSentence(report.engine)}>
+            {engineBadge(report.engine, PREVIEW_LABEL)}
           </span>
         </div>
         <div className="quote">
@@ -58,6 +59,7 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
         <p className="stamp">
           {a.assetClass} · {hz.label}, {hz.span} · {a.quote ? `Quoted in ${a.quote} · ` : ""}Latest daily bar {utc(report.lastBarTime * 1000).slice(0, 10)} · Fetched {utc(data.fetchedAt)} · {data.source}
         </p>
+        <p className="stamp">{engineSentence(report.engine)}</p>
         <div className="actions">
           <button type="button" className="btn btn-primary" onClick={onPdf} disabled={busy}>{busy ? "Preparing PDF…" : "Download PDF report"}</button>
           <button type="button" className="btn" onClick={onNew}>Analyze another asset</button>
@@ -107,7 +109,7 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
               <summary aria-label={`${ag.name}: ${ag.stance}${ag.confidence ? `, score ${ag.score}, confidence ${ag.confidence}%` : ""}`}>
                 <span className="a-name">
                   <svg className="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-                  <span className="a-label"><strong>{ag.name}</strong><span className="a-model">{ag.engine === "model" ? ag.model : `${ag.method} · rule-based`}</span></span>
+                  <span className="a-label"><strong>{ag.name}</strong><span className="a-model">{ag.engine === "model" ? ag.model : `${ag.method} · ${ag.fallbackFrom ? "rule-based fallback" : "rule-based"}`}</span></span>
                 </span>
                 <span className={`a-stance ${stanceClass(ag.stance)}`}><span aria-hidden="true">{arrow(ag.stance)} </span>{ag.stance}</span>
                 <span className="a-bar"><Diverge score={ag.score} stance={ag.stance} /></span>
@@ -123,7 +125,9 @@ export function Report({ report, onNew }: { report: R; onNew: () => void }) {
                 <p className="caption">
                   {ag.engine === "model"
                     ? `Model: ${ag.model}, called through the operator's inference service, with ${ag.method.toLowerCase()} evidence as input.`
-                    : `Model: ${ag.method}, a rule-based quantitative model run in your browser. ${PREVIEW_LABEL}: no AI model was called.`}
+                    : ag.fallbackFrom
+                      ? `Model: ${ag.method}, a rule-based quantitative model run in your browser, shown as a fallback because ${ag.fallbackFrom} did not return a usable review.`
+                      : `Model: ${ag.method}, a rule-based quantitative model run in your browser. No AI model was called for this agent.`}
                 </p>
               </div>
             </details>

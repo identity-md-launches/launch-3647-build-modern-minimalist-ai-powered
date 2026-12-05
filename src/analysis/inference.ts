@@ -107,7 +107,7 @@ export async function reviewAgent(
     if (signal?.aborted) throw e;
     const why = e instanceof Error ? e.message : String(e);
     return {
-      result: { ...agent, unavailable: [...agent.unavailable, `${model} did not return a usable review (${why}); the quantitative result is shown instead.`] },
+      result: { ...agent, fallbackFrom: model, unavailable: [...agent.unavailable, `${model} did not return a usable review (${why}); the quantitative result is shown instead.`] },
       called: true, failed: true,
     };
   }

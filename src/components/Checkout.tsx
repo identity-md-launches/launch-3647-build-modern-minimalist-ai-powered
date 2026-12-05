@@ -2,6 +2,8 @@ import { useId, useState, type ChangeEvent } from "react";
 import { HORIZONS, type Asset, type Horizon } from "../data/types";
 import { PAYMENT_LINK, PAYMENT_VERIFY_URL, PREVIEW_LABEL, REPORT_PRICE_USD, checkoutConnected, formatPrice, inferenceConnected } from "../config";
 import { Stepper } from "./Stepper";
+import { parseCsvDetailed } from "../data/providers";
+import { MIN_BARS } from "../analysis/orchestrator";
 
 export type DataChoice = "live" | "csv" | "simulated";
 
@@ -12,6 +14,12 @@ interface Props {
   csv: { name: string; text: string } | null;
   onChoice: (c: DataChoice) => void;
   onCsv: (f: { name: string; text: string } | null) => void;
+  /** Checkout order for this asset and horizon; kept by App so it survives leaving this step. */
+  order: string;
+  /** True when the provider already confirmed `order` and its report has not been delivered. */
+  paid: boolean;
+  onPaid: (order: string) => void;
+  onNewOrder: () => void;
   onBack: () => void;
   onStart: () => void;
   /** Free preview route with simulated prices, offered beside paid checkout. */
@@ -20,7 +28,7 @@ interface Props {
 
 type PayState = "idle" | "pending" | "checking" | "unconfirmed" | "error";
 
-const newOrderId = () =>
+export const newOrderId = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** Asks the operator's endpoint whether the provider recorded payment for this order. */
@@ -37,9 +45,8 @@ export function checkoutUrl(order: string) {
   return `${PAYMENT_LINK}${sep}client_reference_id=${encodeURIComponent(order)}`;
 }
 
-export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack, onStart, onStartPreview }: Props) {
+export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, order, paid, onPaid, onNewOrder, onBack, onStart, onStartPreview }: Props) {
   const id = useId();
-  const [order, setOrder] = useState(newOrderId);
   const [pay, setPay] = useState<PayState>("idle");
   const [payError, setPayError] = useState("");
   const [csvError, setCsvError] = useState("");
@@ -55,7 +62,19 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
       setCsvError("That file is over 5 MB. Export daily bars only.");
       return onCsv(null);
     }
-    onCsv({ name: f.name, text: await f.text() });
+    const text = await f.text();
+    // Validate before payment: a file the analysis would refuse must never reach checkout.
+    try {
+      const n = parseCsvDetailed(text).candles.length;
+      if (n < MIN_BARS) {
+        setCsvError(`${f.name} has ${n} daily ${n === 1 ? "bar" : "bars"}; at least ${MIN_BARS} are needed. Add more history and choose the file again.`);
+        return onCsv(null);
+      }
+    } catch (err) {
+      setCsvError(err instanceof Error ? err.message : String(err));
+      return onCsv(null);
+    }
+    onCsv({ name: f.name, text });
   };
 
   const openCheckout = () => {
@@ -63,14 +82,14 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
     setPayError("");
   };
   const retryCheckout = () => {
-    setOrder(newOrderId());
+    onNewOrder();
     setPay("idle");
     setPayError("");
   };
   const check = async () => {
     setPay("checking");
     try {
-      if (await verifyPayment(order)) onStart();
+      if (await verifyPayment(order)) onPaid(order);
       else setPay("unconfirmed");
     } catch (e) {
       setPayError(e instanceof Error ? e.message : String(e));
@@ -127,7 +146,9 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
         </p>
       </div>
 
-      {!checkoutConnected ? (
+      {checkoutConnected && paid ? (
+        <p className="notice" role="status"><strong>Payment confirmed</strong> for order <span className="num">{order.slice(0, 8)}</span>. Correct the data source if needed, then resume. No new payment is taken.</p>
+      ) : !checkoutConnected ? (
         <p className="notice notice-warn">Checkout is not connected on this site yet, so this report runs as a free preview. Nothing is charged. The planned price is {formatPrice(REPORT_PRICE_USD)} per report.</p>
       ) : pay === "idle" ? (
         <p className="notice">Payment opens the operator's secure checkout in a new tab. The analysis starts only after the payment provider confirms order <span className="num">{order.slice(0, 8)}</span>.</p>
@@ -142,6 +163,8 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
       <div className="actions">
         {!checkoutConnected ? (
           <button type="button" className="btn btn-primary" onClick={onStart} disabled={!ready}>Run free preview</button>
+        ) : paid ? (
+          <button type="button" className="btn btn-primary" onClick={onStart} disabled={!ready}>Resume paid analysis</button>
         ) : pay === "idle" ? (
           <a className="btn btn-primary" href={ready ? checkoutUrl(order) : undefined} target="_blank" rel="noopener noreferrer"
             onClick={(e) => { if (!ready) { e.preventDefault(); return; } openCheckout(); }} aria-disabled={!ready}>
@@ -159,7 +182,7 @@ export function Checkout({ asset, horizon, choice, csv, onChoice, onCsv, onBack,
         )}
         <button type="button" className="btn btn-ghost" onClick={onBack}>Change asset or horizon</button>
       </div>
-      {checkoutConnected && (
+      {checkoutConnected && !paid && (
         <p className="field-hint">
           Want to see the method first?{" "}
           <button type="button" className="link-button" onClick={onStartPreview}>Run a free preview with simulated prices</button>

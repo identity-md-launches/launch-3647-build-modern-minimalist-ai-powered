@@ -96,3 +96,39 @@ Run in a RAM-disk copy because the root filesystem had 0–30 MB free (see READM
 
 ### Dated events
 `src/data/events.ts` embeds the FOMC dates (Federal Reserve calendar) and the CPI and Employment Situation release dates (BLS schedules), retrieved 2026-12-05 and covering through 2027-09-15. The Fed lists its 2027 dates as tentative. Company earnings and token-unlock dates are listed as unavailable, because no attributable keyless calendar exists for a static site.
+
+
+## Revision 3 (second review findings)
+
+### Commands and results
+Run in the repository after `npm ci` (disk space was normal this time):
+- `npm run typecheck` (`tsc --noEmit`): passed, no errors.
+- `npm test` (`vitest run`): **33 of 33 tests passed** across 4 files. The new file `src/components/findings.test.tsx` has one or more tests per finding.
+- `npm run build`: passed. `dist/index.html` loads `./assets/…` with relative URLs.
+- Design probe `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste`: **16/16 checks passed** at 320, 390 and 1440 wide (render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes, type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion, share). Playwright 1.x ran Chromium headless shell. The missing system libraries were extracted from Ubuntu packages into a temporary directory outside the repository. I looked at the 390 screenshot: the title, search field, horizon choice, price and "Continue to free preview" all fit on the first screen. The first screen is unchanged from the last revision.
+- Rendered scratch script, Chromium at 390×844, with `dist/` served under `/ipfs/site/`: **7/7 passed**.
+  - A 60-row flat CSV at 100 gives one chart label, "Resistance / support 100.00", plus "Invalidation 99.50". The label boxes overlap by 0 px².
+  - The report has no horizontal overflow (scrollWidth 390) and there were no console errors.
+  - The Market sentiment row reads "range across 60 imported closes" and "RSI at 50".
+  - With BTC/EUR delayed 1.5 s, no "Other · CSV or demo" option appears. Enter and Continue keep the visitor on the composer. Once Coinbase answers, the option reads "Crypto · Live data".
+  - A 59-row CSV shows "short.csv has 59 daily bars; at least 60 are needed…" and the run button is disabled.
+
+### Findings and fixes
+| Finding | Reproduced | Fix |
+| --- | --- | --- |
+| b3f84a16 paid order lost on Back | Yes, by source: `Checkout` owned the order in `useState`, so a remount made a new ID | `src/App.tsx` now holds the order and its confirmation (`order`, `paid`), keyed to the asset, feed and horizon. Checkout takes `order`/`paid`/`onPaid`/`onNewOrder`. If the order is paid, data setup shows "Payment confirmed" and a **Resume paid analysis** button in place of Pay. The composer shows a "Paid report waiting" notice with the same resume action. The entitlement is cleared only when the report is delivered, or when the visitor continues with a different asset or horizon. `Checkout.tsx` parses an imported CSV on selection and refuses fewer than `MIN_BARS` (60) bars, so Pay stays disabled. |
+| 305174f0 progress rows mismatched | Yes: results went into an array in completion order and were read by roster index | `Progress.tsx` keys results by agent id. `analyse()` calls new `onAgentStart` hooks (all at once with inference, one at a time without), so each unfinished dispatched agent shows "Running". `onSynthesis` fires before the synthesis call, which sets "Cross-checking". The bar reaches 100% only in the new `ready` phase, after synthesis or its fallback returns. |
+| 4606a464 BTC/EUR pending sent to CSV | Yes: `pending` lagged a render and the custom option was always appended | `resolveCoinbasePair` now returns `found`, `unavailable` or `error`. `Composer.tsx` works out the pending state synchronously from the query. While a lookup is pending it hides the custom option, and Enter or Continue only show "Checking Coinbase for this pair…". The custom option appears only after "unavailable". If the lookup fails, the visitor sees "Check Coinbase again" and "use your own CSV prices". |
+| d01fa296 level labels overlap | Yes (same x and the same −5 offset) | `layoutLevelLabels()` in `PriceChart.tsx` merges levels that share a formatted price into one label ("Resistance / support 100.00", neutral text colour). It pushes distinct labels at least 15 px apart. Each line stays at its exact price. |
+| 66eb1660 60 closes called a year | Yes | `yearWindow()` in `agents.ts` checks that the timestamps cover 365 days. The "52-week range" and "over the past year" labels are used only when they do. Otherwise the text names the count ("range across 60 imported closes", "across all 59 available daily returns (59 days)"), and both agents add "Full-year history unavailable…". Live Coinbase data now requests one optional older page, because the first page has only 300–350 days. I confirmed the request shape against the live API: 350 + 120 bars. |
+| afbba08a synthesis labelled quantitative (advisory) | Yes | `Engine.mode` gains `synthesis`. The new `engineBadge()`/`engineSentence()` give "AI synthesis with rule-based specialist scores" and name the orchestrator model. Failed calls are described as fallbacks, for example "4 model calls were attempted and all failed". Agents now carry `fallbackFrom`. The dashboard shows the engine sentence under the timestamp line, and the PDF uses the same sentence. The truncated model disclaimer in the PDF is complete again. |
+
+I found one more defect while checking the flat-series case. A flat series gave RSI 0, "59 consecutive up closes" and a 0% range position, so it read as bearish. `rsi()` now returns 50 when there are neither gains nor losses. Unchanged closes no longer extend a streak. A range with no width is treated as the midpoint.
+
+### Better Interface review of the changed surfaces
+- **Accessibility:** the pending-lookup and lookup-error hints use `role="status"`. Retry and CSV are real `<button>`s. Paid-state notices use `role="status"`. The resume action is a native button, disabled until a valid data source is set.
+- **Writing:** each control says what it does: "Resume paid analysis", "Check Coinbase again", "use your own CSV prices". The CSV error gives the count, the minimum and the fix.
+- **Layout:** the paid notice sits below the composer, so the first screen and its main action stay where they were. Chart labels never overlap (measured, see above).
+- **Typography and colors:** no new sizes or colours. The merged level label uses the existing text colour `#e7eaf0`.
+- **UI:** no new motion. The orchestrator dot moves from pulsing to done when the run is ready.
+- **Not performed:** WebKit/Safari, assistive-technology sessions, and a rendered run of the paid flow against a real payment provider. The paid flow was exercised in jsdom with mocked endpoints.

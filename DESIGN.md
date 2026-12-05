@@ -92,3 +92,25 @@ Recipe for one more page: add a `stage` value in `src/App.tsx`, render `<section
 - **Chart input.** Mouse hover moves the cursor, and pointer leave clears it for mouse only. A touch or pen pointer down selects the nearest bar or scenario point, and the selection holds until the next tap, an arrow key or Escape.
 - **Checkout states.** Idle shows a primary "Pay $X" link. Pending shows a neutral `.notice` with `role="status"` and a primary "Check payment" button. Unconfirmed or error shows `.notice-error` with `role="alert"` and the bold lead "Payment not confirmed.", plus "Check payment" and a secondary "Start a new checkout". The free preview is a `.link-button` (accent text, underlined, 2px focus outline) under the actions. When checkout is disconnected, the copy is "Set up your free preview" and "Total today $0.00".
 - **Catalysts panel.** It has three `.block` groups. "Scheduled dates" lists a `<time>` stamp in UTC, the title, a detail line and a source link per event, or "Upcoming event dates unavailable for SYMBOL in this horizon." "Price and indicator triggers" keeps the existing `.catalyst` rows. "Events to watch" is a `.list` of undated themes.
+
+
+## Revision 3 additions (from the current source)
+
+- **Paid order states** (`src/App.tsx`, `src/components/Checkout.tsx`):
+  - After the provider confirms an order, checkout shows a neutral `.notice` with `role="status"`: "Payment confirmed for order XXXXXXXX…". A primary **Resume paid analysis** button replaces Pay. The button is disabled until a valid data source is chosen, and the "free preview" link is hidden.
+  - The composer shows a `.notice` under the form, spaced `--space-3`, with "Paid report waiting" and a `.link-button` labelled "Resume paid analysis".
+  - The CSV input shows `.field-error` with `role="alert"` when a file has fewer than 60 bars.
+- **Pair lookup hint** (`src/components/Composer.tsx`):
+  - While Coinbase is checking a pair, `.field-hint` with `role="status"` reads "Checking Coinbase for this pair…".
+  - If the check fails, the hint names the error and offers two `.link-button`s: "Check Coinbase again" and "use your own CSV prices".
+- **Run list states** (`src/components/Progress.tsx`):
+  - Each specialist row reads Queued, then Running (`.dot.running`), then its stance and score. Rows are keyed by agent id.
+  - The orchestrator row reads "Waits for all agents", then Cross-checking (`.dot.running`), then Done (`.dot.done`).
+  - `aria-busy` turns off once the run is ready.
+- **Key-level labels** (`src/components/PriceChart.tsx`, `layoutLevelLabels`):
+  - Labels are 12px, left-aligned at `pad.l + 6`, with a 3px `#11161f` halo.
+  - Levels with the same formatted price share one label in `#e7eaf0`, for example "Resistance / support 100.00".
+  - Distinct labels sit at least 15px apart, and each dashed line stays at its exact price.
+- **Engine provenance** (`src/components/Report.tsx`):
+  - The badge reads "AI model review", "AI synthesis with rule-based specialist scores", "Rule-based fallback" or "Quantitative research preview".
+  - A `.stamp` line under the data timestamp gives the full engine sentence, including model names and fallback counts.

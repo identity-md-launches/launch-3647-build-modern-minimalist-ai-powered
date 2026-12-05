@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CATALOG, customAsset, pairParts, searchCatalog } from "../data/catalog";
-import { resolveCoinbasePair } from "../data/providers";
+import { resolveCoinbasePair, type PairLookup } from "../data/providers";
 import { HORIZONS, type Asset, type Horizon } from "../data/types";
 import { REPORT_PRICE_USD, checkoutConnected, formatPrice } from "../config";
 
@@ -12,6 +12,13 @@ interface Props {
   onContinue: () => void;
 }
 
+/** A typed pair (BTC/EUR, ETH-BTC) that is not a catalogue symbol or forex pair is checked against Coinbase. */
+function needsPairLookup(q: string) {
+  return !!pairParts(q) && customAsset(q)?.assetClass !== "Forex" && !CATALOG.some((a) => a.symbol === q);
+}
+
+const PENDING_MSG = "Checking Coinbase for this pair… Continue once the check finishes.";
+
 export const feedLabel = (a: Asset) => (a.feed === "none" ? "CSV or demo" : "Live data");
 
 export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Props) {
@@ -22,34 +29,41 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   // A typed pair such as BTC/EUR or ETH-BTC is looked up in the Coinbase product
-  // catalog before it falls back to a custom instrument.
-  const [resolved, setResolved] = useState<{ q: string; asset: Asset | null; pending: boolean }>({ q: "", asset: null, pending: false });
+  // catalog. The custom (CSV or demo) route is offered only once Coinbase says the
+  // product is unavailable, or explicitly after a failed lookup.
+  const [resolved, setResolved] = useState<{ q: string; result: PairLookup } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const q = query.trim().toUpperCase();
+  const needsLookup = needsPairLookup(q);
 
   useEffect(() => {
-    const q = query.trim().toUpperCase();
-    const parts = pairParts(q);
-    const isFx = customAsset(q)?.assetClass === "Forex";
-    const inCatalog = CATALOG.some((a) => a.symbol === q);
-    if (!parts || isFx || inCatalog) { setResolved({ q, asset: null, pending: false }); return; }
+    if (!needsPairLookup(q)) return;
     const ctrl = new AbortController();
-    setResolved({ q, asset: null, pending: true });
     const timer = setTimeout(() => {
-      resolveCoinbasePair(q, ctrl.signal).then((a) => {
-        if (!ctrl.signal.aborted) setResolved({ q, asset: a, pending: false });
+      resolveCoinbasePair(q, ctrl.signal).then((result) => {
+        if (!ctrl.signal.aborted) setResolved({ q, result });
       });
     }, 200);
     return () => { clearTimeout(timer); ctrl.abort(); };
-  }, [query]);
+  }, [q, retry]);
 
-  const pairAsset = resolved.q === query.trim().toUpperCase() ? resolved.asset : null;
+  // Derived synchronously, so no render between a keystroke and the lookup can treat the pair as unresolved.
+  const lookup: PairLookup | "pending" | null = !needsLookup ? null : resolved && resolved.q === q ? resolved.result : "pending";
+  const pending = lookup === "pending";
+  const pairAsset = lookup && lookup !== "pending" && lookup.status === "found" ? lookup.asset : null;
+  const lookupError = lookup && lookup !== "pending" && lookup.status === "error" ? lookup.message : "";
+
+  // The "still checking" message clears itself once Coinbase answers.
+  useEffect(() => { if (!pending) setError((e) => (e === PENDING_MSG ? "" : e)); }, [pending]);
 
   const options = useMemo(() => {
     const found = searchCatalog(query);
     const exact = found.some((a) => a.symbol.toLowerCase() === query.trim().toLowerCase());
     if (pairAsset) return [pairAsset, ...found.filter((a) => a.symbol !== pairAsset.symbol)];
+    if (pending) return found;
     const custom = query.trim() && !exact ? customAsset(query) : null;
     return custom ? [...found, custom] : found;
-  }, [query, pairAsset]);
+  }, [query, pairAsset, pending]);
 
   // Keep the keyboard-highlighted option visible inside the scrolling list.
   useEffect(() => {
@@ -84,6 +98,11 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
   const submit = (e: FormEvent) => {
     e.preventDefault();
     let picked = asset && asset.symbol.toLowerCase() === query.trim().toLowerCase() ? asset : null;
+    if (!picked && pending) {
+      // Never fall back to CSV for a pair Coinbase has not answered for yet.
+      setError(PENDING_MSG);
+      return;
+    }
     if (!picked && query.trim()) {
       picked = CATALOG.find((a) => a.symbol.toLowerCase() === query.trim().toLowerCase()) ?? pairAsset ?? customAsset(query);
       if (picked) onAsset(picked);
@@ -158,13 +177,24 @@ export function Composer({ asset, horizon, onAsset, onHorizon, onContinue }: Pro
         </div>
         {error ? (
           <p className="field-error" id={`${id}-err`} role="alert">{error}</p>
+        ) : !asset && pending ? (
+          <p className="field-hint" id={`${id}-hint`} role="status">Checking Coinbase for this pair…</p>
+        ) : !asset && lookupError ? (
+          <div className="field-hint" id={`${id}-hint`} role="status">
+            <p>Coinbase could not be reached to check this pair ({lookupError}).</p>
+            <p>
+              <button type="button" className="link-button" onClick={() => { setResolved(null); setRetry((n) => n + 1); }}>Check Coinbase again</button>
+              {" or "}
+              <button type="button" className="link-button" onClick={() => { const c = customAsset(query); if (c) choose(c); }}>use your own CSV prices</button>
+            </p>
+          </div>
         ) : asset ? (
           <p className="selected-asset" id={`${id}-hint`}>
             <span>{asset.name}</span>
             <span className={`tag ${asset.feed !== "none" ? "tag-live" : ""}`}>{asset.assetClass} · {feedLabel(asset)}</span>
           </p>
         ) : (
-          <p className="field-hint" id={`${id}-hint`}>{resolved.pending ? "Checking Coinbase for this pair…" : "Stocks, ETFs, crypto, forex, commodities or any ticker."}</p>
+          <p className="field-hint" id={`${id}-hint`}>Stocks, ETFs, crypto, forex, commodities or any ticker.</p>
         )}
       </div>
 

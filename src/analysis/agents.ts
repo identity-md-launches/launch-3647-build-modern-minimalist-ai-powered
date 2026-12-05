@@ -15,6 +15,8 @@ export interface AgentResult {
   engine: "quant" | "model";
   /** What produced the shown score: a model id, or the quantitative method. */
   model: string;
+  /** Set when this agent's model was called but failed, so the rule-based result stands in. */
+  fallbackFrom?: string;
   score: number; // -100 bearish … +100 bullish
   confidence: number; // 0 … 100
   stance: Stance;
@@ -254,15 +256,33 @@ function multiTimeframe(x: Context): AgentResult {
   return result("mtf", score, (aligned ? 75 : 50) - unavailable.length * 15, f[0], f, unavailable);
 }
 
+/**
+ * Index of the first bar inside the 365 calendar days ending at the latest bar, and
+ * whether the data actually reaches back that far (a week of slack for holidays).
+ * Full-year statistics are labelled as such only when `covered` is true.
+ */
+export function yearWindow(candles: Candle[]): { from: number; covered: boolean; days: number } {
+  const end = last(candles).t;
+  const start = end - 365 * 86400;
+  const from = Math.max(0, candles.findIndex((k) => k.t >= start));
+  return { from, covered: candles[0].t <= start + 7 * 86400, days: Math.round((end - candles[0].t) / 86400) };
+}
+
 /* 6. Market context */
 function marketContext(x: Context): AgentResult {
   const f: string[] = [];
   const unavailable = ["Macroeconomic series (rates, inflation, PMI) are not connected in this build."];
   const r = logReturns(x.closes);
   const vol20 = stdev(r.slice(-20)) * Math.sqrt(365) * 100;
-  const vol250 = stdev(r.slice(-250)) * Math.sqrt(365) * 100;
+  const yr = yearWindow(x.data.candles);
+  // Returns are between consecutive closes, so the year window starts one return later.
+  const longR = yr.covered ? r.slice(Math.max(0, yr.from - 1)) : r;
+  const vol250 = stdev(longR) * Math.sqrt(365) * 100;
   let score = 0;
-  f.push(`Annualised volatility is ${vol20.toFixed(0)}% over 20 days versus ${vol250.toFixed(0)}% over the year.`);
+  f.push(yr.covered
+    ? `Annualised volatility is ${vol20.toFixed(0)}% over 20 days versus ${vol250.toFixed(0)}% over the past year (${longR.length} daily returns).`
+    : `Annualised volatility is ${vol20.toFixed(0)}% over 20 days versus ${vol250.toFixed(0)}% across all ${longR.length} available daily returns (${yr.days} days).`);
+  if (!yr.covered) unavailable.push(`Full-year history unavailable: the data spans ${yr.days} days, so volatility is compared with the available ${longR.length} returns, not a year.`);
   if (vol20 > vol250 * 1.3) { score -= 10; f.push("Volatility regime is elevated, which usually lowers the reliability of trend signals."); }
   const b = x.data.benchmark;
   let conf = 30;
@@ -303,22 +323,32 @@ function fundamentals(x: Context): AgentResult {
 /* 8. Sentiment */
 function sentiment(x: Context): AgentResult {
   const cl = x.closes;
-  const hi = Math.max(...cl.slice(-250));
-  const lo = Math.min(...cl.slice(-250));
-  const pos = (x.price - lo) / (hi - lo || 1);
+  const yr = yearWindow(x.data.candles);
+  const rangeCl = yr.covered ? cl.slice(yr.from) : cl;
+  const hi = Math.max(...rangeCl);
+  const lo = Math.min(...rangeCl);
+  // A range with no width says nothing about position: treat it as the midpoint.
+  const pos = hi > lo ? (x.price - lo) / (hi - lo) : 0.5;
   const r = last(rsi(cl));
+  // Unchanged closes are neither up nor down, so they never extend a streak.
+  const lastSign = Math.sign(cl[cl.length - 1] - cl[cl.length - 2]);
   let streak = 0;
-  for (let i = cl.length - 1; i > 0 && Math.sign(cl[i] - cl[i - 1]) === Math.sign(cl[cl.length - 1] - cl[cl.length - 2]); i--) streak++;
-  const dir = cl[cl.length - 1] >= cl[cl.length - 2] ? "up" : "down";
+  for (let i = cl.length - 1; lastSign !== 0 && i > 0 && Math.sign(cl[i] - cl[i - 1]) === lastSign; i--) streak++;
+  const dir = lastSign > 0 ? "up" : "down";
   const score = (pos - 0.5) * 80 + (r - 50) * 0.6;
   const f = [
-    `Price sits at ${Math.round(pos * 100)}% of its 52-week range (${fmtPrice(lo)} to ${fmtPrice(hi)}).`,
-    `${streak} consecutive ${dir} closes.`,
+    yr.covered
+      ? `Price sits at ${Math.round(pos * 100)}% of its 52-week range (${fmtPrice(lo)} to ${fmtPrice(hi)}).`
+      : `Price sits at ${Math.round(pos * 100)}% of the range across ${rangeCl.length} ${x.data.mode === "csv" ? "imported" : "available"} closes (${fmtPrice(lo)} to ${fmtPrice(hi)}).`,
+    lastSign === 0 ? "The latest close was unchanged from the one before." : `${streak} consecutive ${dir} ${streak === 1 ? "close" : "closes"}.`,
     r > 75 || r < 25 ? `RSI at ${r.toFixed(0)} suggests crowded ${r > 75 ? "long" : "short"} positioning.` : `RSI at ${r.toFixed(0)} does not suggest crowding.`,
   ];
   return result("sentiment", score, 25,
     "Only a price-based proxy is available; social, options and institutional data are not connected.", f,
-    ["Social media sentiment feed", "Options flow, put/call ratio and implied volatility", "Institutional positioning (13F, COT reports)"]);
+    [
+      "Social media sentiment feed", "Options flow, put/call ratio and implied volatility", "Institutional positioning (13F, COT reports)",
+      ...(yr.covered ? [] : [`Full-year history unavailable: the data spans ${yr.days} days, so no 52-week range is shown.`]),
+    ]);
 }
 
 /* 9. Order flow */

@@ -33,6 +33,9 @@ export function ema(values: number[], n: number): number[] {
   return out;
 }
 
+/** A window with neither gains nor losses is neutral (50), not oversold. */
+const rsiOf = (gain: number, loss: number) => (gain === 0 && loss === 0 ? 50 : 100 - 100 / (1 + gain / (loss || 1e-12)));
+
 export function rsi(closes: number[], n = 14): number[] {
   const out: number[] = [NaN];
   let gain = 0;
@@ -44,11 +47,11 @@ export function rsi(closes: number[], n = 14): number[] {
     if (i <= n) {
       gain += g / n;
       loss += l / n;
-      out.push(i === n ? 100 - 100 / (1 + gain / (loss || 1e-12)) : NaN);
+      out.push(i === n ? rsiOf(gain, loss) : NaN);
     } else {
       gain = (gain * (n - 1) + g) / n;
       loss = (loss * (n - 1) + l) / n;
-      out.push(100 - 100 / (1 + gain / (loss || 1e-12)));
+      out.push(rsiOf(gain, loss));
     }
   }
   return out;

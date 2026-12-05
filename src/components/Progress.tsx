@@ -19,11 +19,13 @@ interface Props {
   onSimulate: () => void;
 }
 
-type Phase = "data" | "agents" | "orchestrator" | "error";
+type Phase = "data" | "agents" | "orchestrator" | "ready" | "error";
 
 export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack, onSimulate }: Props) {
   const [phase, setPhase] = useState<Phase>("data");
-  const [results, setResults] = useState<AgentResult[]>([]);
+  // Keyed by agent id: parallel specialists finish in any order.
+  const [results, setResults] = useState<Record<string, AgentResult>>({});
+  const [started, setStarted] = useState<Record<string, true>>({});
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState("Loading market data…");
@@ -34,7 +36,8 @@ export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack
     const ctrl = new AbortController();
     let cancelled = false;
     setPhase("data");
-    setResults([]);
+    setResults({});
+    setStarted({});
     setError("");
     setStatus("Loading market data…");
     (async () => {
@@ -45,12 +48,21 @@ export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack
         setStatus(`Loaded ${data.candles.length} daily bars from ${data.source}. Agents are running.`);
         const report = await analyse(data, horizon, (r) => {
           if (cancelled) return;
-          setResults((prev) => [...prev, r]);
+          setResults((prev) => ({ ...prev, [r.id]: r }));
           setStatus(`${r.name} finished: ${r.stance}.`);
-        }, inferenceConnected ? 0 : pace, { signal: ctrl.signal, inference: inferenceConnected ? { url: INFERENCE_URL, models: AGENT_MODELS } : undefined });
+        }, inferenceConnected ? 0 : pace, {
+          signal: ctrl.signal,
+          inference: inferenceConnected ? { url: INFERENCE_URL, models: AGENT_MODELS } : undefined,
+          onAgentStart: (agentId) => { if (!cancelled) setStarted((prev) => ({ ...prev, [agentId]: true })); },
+          onSynthesis: () => {
+            if (cancelled) return;
+            setPhase("orchestrator");
+            setStatus("Orchestrator is cross-checking the agents.");
+          },
+        });
         if (cancelled) return;
-        setPhase("orchestrator");
-        setStatus("Orchestrator is cross-checking the agents.");
+        setPhase("ready");
+        setStatus("Report ready.");
         setTimeout(() => !cancelled && done.current(report), pace);
       } catch (e) {
         if (cancelled || ctrl.signal.aborted) return;
@@ -63,13 +75,15 @@ export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack
     return () => { cancelled = true; ctrl.abort(); };
   }, [asset, horizon, mode, csv, attempt, pace]);
 
-  const pct = phase === "data" ? 4 : phase === "error" ? 0 : Math.round(((results.length + (phase === "orchestrator" ? 1 : 0)) / (AGENTS.length + 1)) * 100);
+  const finished = Object.keys(results).length;
+  // 100% only once the synthesis (or its rule-based fallback) is ready.
+  const pct = phase === "data" ? 4 : phase === "error" ? 0 : Math.round(((finished + (phase === "ready" ? 1 : 0)) / (AGENTS.length + 1)) * 100);
 
   return (
     <section className="flow" aria-labelledby="flow-title">
       <Stepper current={3} />
       <h1 id="flow-title" tabIndex={-1}>Analyzing {asset.symbol}</h1>
-      <div className="panel" aria-busy={phase !== "error"}>
+      <div className="panel" aria-busy={phase !== "error" && phase !== "ready"}>
         <div className="panel-head">
           <h2>{inferenceConnected ? "Agent swarm" : `Agent swarm · ${PREVIEW_LABEL}`}</h2>
           <p className="num">{pct}%</p>
@@ -77,9 +91,9 @@ export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack
         <div className="progress-bar" role="progressbar" aria-label="Analysis progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${pct}%` }} /></div>
         <p className="small secondary" style={{ marginTop: "var(--space-3)" }} role="status" aria-live="polite">{status}</p>
         <ul className="run-list" style={{ marginTop: "var(--space-3)" }}>
-          {AGENTS.map((a, i) => {
-            const r = results[i];
-            const running = phase === "agents" && i === results.length;
+          {AGENTS.map((a) => {
+            const r = results[a.id];
+            const running = !r && !!started[a.id] && phase !== "error";
             return (
               <li key={a.id}>
                 <span className={`dot ${r ? "done" : running ? "running" : ""}`} aria-hidden="true" />
@@ -91,9 +105,9 @@ export function Progress({ asset, horizon, mode, csv, pace = 260, onDone, onBack
             );
           })}
           <li>
-            <span className={`dot ${phase === "orchestrator" ? "running" : ""}`} aria-hidden="true" />
+            <span className={`dot ${phase === "orchestrator" ? "running" : phase === "ready" ? "done" : ""}`} aria-hidden="true" />
             <span>Orchestrator<span className="run-model">{inferenceConnected ? AGENT_MODELS.orchestrator : "Rule-based consolidation"}</span></span>
-            <span className="state">{phase === "orchestrator" ? "Cross-checking" : "Waits for all agents"}</span>
+            <span className="state">{phase === "orchestrator" ? "Cross-checking" : phase === "ready" ? "Done" : "Waits for all agents"}</span>
           </li>
         </ul>
       </div>

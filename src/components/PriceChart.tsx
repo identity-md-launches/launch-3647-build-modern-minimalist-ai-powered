@@ -271,16 +271,23 @@ export function PriceChart({ report }: { report: Report }) {
           {on.has("sma50") && <path d={line(series.sma50)} fill="none" stroke={COLORS.sma50} strokeWidth="1.25" />}
           {on.has("sma200") && <path d={line(series.sma200)} fill="none" stroke={COLORS.sma200} strokeWidth="1.25" />}
           {on.has("vwap") && hasVolume && <path d={line(series.vwap)} fill="none" stroke={COLORS.vwap} strokeWidth="1.25" />}
-          {on.has("levels") && [
-            { v: report.levels.resistance, c: "#f2545b", label: "Resistance", below: false },
-            { v: report.levels.support, c: "#26c281", label: "Support", below: false },
-            { v: report.levels.invalidation, c: "#e3b341", label: "Invalidation", below: true },
-          ].map((l) => (
-            <g key={l.label}>
-              <line x1={pad.l} x2={pad.l + plotW} y1={y(l.v)} y2={y(l.v)} stroke={l.c} strokeDasharray="6 4" strokeWidth="1" opacity="0.8" />
-              <text x={pad.l + 6} y={l.below ? y(l.v) + 15 : y(l.v) - 5} fontSize="12" fill={l.c} paintOrder="stroke" stroke="#11161f" strokeWidth="3">{l.label} {fmtPrice(l.v)}</text>
-            </g>
-          ))}
+          {on.has("levels") && (() => {
+            const levels: LevelInput[] = [
+              { v: report.levels.resistance, c: "#f2545b", label: "Resistance", below: false },
+              { v: report.levels.support, c: "#26c281", label: "Support", below: false },
+              { v: report.levels.invalidation, c: "#e3b341", label: "Invalidation", below: true },
+            ];
+            return (
+              <g>
+                {levels.map((l) => (
+                  <line key={l.label} x1={pad.l} x2={pad.l + plotW} y1={y(l.v)} y2={y(l.v)} stroke={l.c} strokeDasharray="6 4" strokeWidth="1" opacity="0.8" />
+                ))}
+                {layoutLevelLabels(levels, y).map((t) => (
+                  <text key={t.text} x={pad.l + 6} y={t.y} fontSize="12" fill={t.color} paintOrder="stroke" stroke="#11161f" strokeWidth="3">{t.text}</text>
+                ))}
+              </g>
+            );
+          })()}
           <g>
             <line x1={pad.l} x2={pad.l + plotW} y1={y(report.price)} y2={y(report.price)} stroke="#e7eaf0" strokeWidth="0.75" strokeDasharray="1 3" />
             <rect x={width - pad.r + 2} y={y(report.price) - 9} width={pad.r - 2} height="18" rx="3" fill="#2563eb" />
@@ -297,4 +304,32 @@ export function PriceChart({ report }: { report: Report }) {
       </p>
     </div>
   );
+}
+
+export interface LevelInput { v: number; c: string; label: string; below: boolean }
+/** Label line height in px at font size 12, plus a pixel of air. */
+const LABEL_STEP = 15;
+
+/**
+ * Places key-level labels so none overlap: levels that format to the same price share
+ * one label ("Support / resistance 100.00"), and distinct labels closer than one line
+ * are pushed apart. Lines themselves stay at their exact prices.
+ */
+export function layoutLevelLabels(levels: LevelInput[], y: (p: number) => number): { text: string; color: string; y: number }[] {
+  const groups = new Map<string, LevelInput[]>();
+  levels.forEach((l) => {
+    const k = fmtPrice(l.v);
+    groups.set(k, [...(groups.get(k) ?? []), l]);
+  });
+  const labels = [...groups.entries()].map(([price, ls]) => {
+    const names = ls.map((l, i) => (i ? l.label.toLowerCase() : l.label)).join(" / ");
+    const below = ls.every((l) => l.below);
+    const py = y(ls[0].v);
+    return { text: `${names} ${price}`, color: ls.length > 1 ? "#e7eaf0" : ls[0].c, y: below ? py + LABEL_STEP : py - 5 };
+  });
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) {
+    if (labels[i].y < labels[i - 1].y + LABEL_STEP) labels[i].y = labels[i - 1].y + LABEL_STEP;
+  }
+  return labels;
 }

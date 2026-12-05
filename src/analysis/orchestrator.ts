@@ -24,9 +24,13 @@ export interface Catalyst {
   url?: string;
 }
 
-/** How the report was produced: rule-based preview, or with model inference. */
+/**
+ * How the report was produced. "model": at least one specialist was reviewed by its AI
+ * model. "synthesis": every specialist score is rule-based but the orchestrator model
+ * wrote the synthesis. "quant": no model output is used (none called, or all failed).
+ */
 export interface Engine {
-  mode: "quant" | "model";
+  mode: "quant" | "model" | "synthesis";
   orchestratorModel?: string;
   modelCalls: number;
   modelFailures: number;
@@ -223,10 +227,33 @@ export function consolidate(ctx: Context, agents: AgentResult[]): Report {
   };
 }
 
+/** Fewest daily bars an analysis accepts; checkout validates imported files against it. */
+export const MIN_BARS = 60;
+
+/** Short provenance badge for the dashboard. */
+export function engineBadge(e: Engine, previewLabel: string): string {
+  if (e.mode === "model") return "AI model review";
+  if (e.mode === "synthesis") return "AI synthesis with rule-based specialist scores";
+  return e.modelCalls > 0 ? "Rule-based fallback" : previewLabel;
+}
+
+/** One-sentence provenance for the dashboard and PDF, naming the synthesis model and any fallbacks. */
+export function engineSentence(e: Engine): string {
+  const calls = `${e.modelCalls} model ${e.modelCalls === 1 ? "call" : "calls"}, ${e.modelFailures} fell back to rule-based results`;
+  if (e.mode === "model") return `Engine: specialist agents reviewed by separate AI models${e.orchestratorModel ? `; synthesis by ${e.orchestratorModel}` : "; rule-based synthesis"}. ${calls}.`;
+  if (e.mode === "synthesis") return `Engine: AI synthesis by ${e.orchestratorModel} with rule-based specialist scores. ${calls}.`;
+  if (e.modelCalls > 0) return `Engine: rule-based fallback. ${e.modelCalls} model ${e.modelCalls === 1 ? "call was" : "calls were"} attempted and ${e.modelFailures === e.modelCalls ? "all" : e.modelFailures} failed, so the scores and synthesis shown are rule-based.`;
+  return "Engine: Quantitative research preview. Agents are rule-based quantitative models; no AI model was called.";
+}
+
 export interface AnalyseOptions {
   /** Operator inference endpoint and per-agent models; omitted = quantitative research preview. */
   inference?: InferenceConfig;
   signal?: AbortSignal;
+  /** Fires when a specialist is dispatched (all at once with inference, one by one without). */
+  onAgentStart?: (id: string) => void;
+  /** Fires before the orchestrator starts cross-checking, ahead of any synthesis call. */
+  onSynthesis?: () => void;
 }
 
 /**
@@ -241,7 +268,7 @@ export async function analyse(
   pace = 0,
   opts: AnalyseOptions = {},
 ): Promise<Report> {
-  if (data.candles.length < 60) throw new Error(`Only ${data.candles.length} daily bars were returned; at least 60 are needed.`);
+  if (data.candles.length < MIN_BARS) throw new Error(`Only ${data.candles.length} daily bars were returned; at least ${MIN_BARS} are needed.`);
   const ctx = buildContext(data, horizon);
   const inf = opts.inference;
   let calls = 0;
@@ -249,15 +276,18 @@ export async function analyse(
   if (!inf) {
     const results: AgentResult[] = [];
     for (let i = 0; i < AGENTS.length; i++) {
+      opts.onAgentStart?.(AGENTS[i].id);
       if (pace) await new Promise((res) => setTimeout(res, pace));
       const r = runAgent(AGENTS[i].id, ctx);
       results.push(r);
       onAgent?.(r, i);
     }
+    opts.onSynthesis?.();
     if (pace) await new Promise((res) => setTimeout(res, pace));
     return consolidate(ctx, results);
   }
   const digest = dataDigest(data, horizon);
+  AGENTS.forEach((a) => opts.onAgentStart?.(a.id));
   const results = await Promise.all(AGENTS.map(async (a, i) => {
     const out = await reviewAgent(inf, runAgent(a.id, ctx), a.blurb, digest, opts.signal);
     if (out.called) calls++;
@@ -266,13 +296,14 @@ export async function analyse(
     return out.result;
   }));
   const base = consolidate(ctx, results);
+  opts.onSynthesis?.();
   const syn = await synthesise(inf, base, digest, opts.signal);
   if (syn.called) calls++;
   if (syn.failed) failures++;
   return {
     ...syn.report,
     engine: {
-      mode: results.some((r) => r.engine === "model") ? "model" : "quant",
+      mode: results.some((r) => r.engine === "model") ? "model" : syn.called && !syn.failed ? "synthesis" : "quant",
       orchestratorModel: syn.called && !syn.failed ? inf.models.orchestrator : undefined,
       modelCalls: calls, modelFailures: failures,
     },

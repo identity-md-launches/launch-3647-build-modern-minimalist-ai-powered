@@ -14,45 +14,63 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 type CbCandle = [number, number, number, number, number, number]; // time, low, high, open, close, volume
 
 export async function fetchCoinbaseCandles(productId: string, signal?: AbortSignal): Promise<Candle[]> {
-  const rows = await getJson<CbCandle[]>(
-    `https://api.exchange.coinbase.com/products/${encodeURIComponent(productId)}/candles?granularity=86400`,
-    signal,
-  );
+  const base = `https://api.exchange.coinbase.com/products/${encodeURIComponent(productId)}/candles?granularity=86400`;
+  const rows = await getJson<CbCandle[]>(base, signal);
   if (!Array.isArray(rows) || rows.length === 0) throw new Error(`No candles returned for ${productId}`);
-  return rows
-    .map(([t, l, h, o, c, v]) => ({ t, o, h, l, c, v }))
-    .sort((a, b) => a.t - b.t);
+  // Coinbase returns at most 300 daily candles per request; one older page completes a full year.
+  // That page is optional: without it the report states that full-year history is unavailable.
+  let older: CbCandle[] = [];
+  if (rows.length >= 300) {
+    const first = Math.min(...rows.map((r) => r[0]));
+    const end = new Date((first - DAY) * 1000).toISOString();
+    const start = new Date((first - 120 * DAY) * 1000).toISOString();
+    older = await getJson<CbCandle[]>(`${base}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`, signal).catch((e) => {
+      if (signal?.aborted) throw e;
+      return [];
+    });
+    if (!Array.isArray(older)) older = [];
+  }
+  const byT = new Map<number, Candle>();
+  [...older, ...rows].forEach(([t, l, h, o, c, v]) => byT.set(t, { t, o, h, l, c, v }));
+  return [...byT.values()].sort((a, b) => a.t - b.t);
 }
 
 interface CbProduct { id: string; base_currency: string; quote_currency: string; status: string; trading_disabled?: boolean }
 
-const productCache = new Map<string, Promise<Asset | null>>();
+const productCache = new Map<string, Promise<PairLookup>>();
 
 /**
  * Looks a typed pair up in the Coinbase Exchange product catalog. Resolves to a
  * live-data asset when the product exists and is online, otherwise null.
  */
-export function resolveCoinbasePair(query: string, signal?: AbortSignal): Promise<Asset | null> {
+/** Result of a Coinbase product lookup: found, reported unavailable, or the lookup itself failed. */
+export type PairLookup = { status: "found"; asset: Asset } | { status: "unavailable" } | { status: "error"; message: string };
+
+export function resolveCoinbasePair(query: string, signal?: AbortSignal): Promise<PairLookup> {
   const parts = pairParts(query);
-  if (!parts) return Promise.resolve(null);
+  if (!parts) return Promise.resolve({ status: "unavailable" });
   const id = `${parts.base}-${parts.quote}`;
   const hit = productCache.get(id);
   if (hit) return hit;
   const p = getJson<CbProduct>(`https://api.exchange.coinbase.com/products/${encodeURIComponent(id)}`, signal)
-    .then((prod): Asset | null => {
-      if (!prod || prod.status !== "online" || prod.trading_disabled) return null;
+    .then((prod): PairLookup => {
+      if (!prod || prod.status !== "online" || prod.trading_disabled) return { status: "unavailable" };
       const base = prod.base_currency.toUpperCase();
       const quote = prod.quote_currency.toUpperCase();
       return {
-        symbol: `${base}/${quote}`,
-        name: `${cryptoName(base)} / ${cryptoName(quote)}`,
-        assetClass: "Crypto", feed: "coinbase", feedId: prod.id, quote,
+        status: "found",
+        asset: {
+          symbol: `${base}/${quote}`,
+          name: `${cryptoName(base)} / ${cryptoName(quote)}`,
+          assetClass: "Crypto", feed: "coinbase", feedId: prod.id, quote,
+        },
       };
     })
-    .catch((e) => {
-      productCache.delete(id); // network errors may be transient; a 404 just repeats
-      if (e instanceof Error && / answered 404$/.test(e.message)) productCache.set(id, Promise.resolve(null));
-      return null;
+    .catch((e): PairLookup => {
+      // A 404 means Coinbase does not list the product; anything else may be transient.
+      if (e instanceof Error && / answered 404$/.test(e.message)) return { status: "unavailable" };
+      productCache.delete(id);
+      return { status: "error", message: e instanceof Error ? e.message : String(e) };
     });
   productCache.set(id, p);
   return p;

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Report as ReportT } from "./analysis/orchestrator";
-import type { Asset, Horizon } from "./data/types";
+import { HORIZONS, type Asset, type Horizon } from "./data/types";
 import { CATALOG } from "./data/catalog";
 import { PREVIEW_LABEL, REPORT_PRICE_USD, checkoutConnected, formatPrice, inferenceConnected } from "./config";
-import { Checkout, type DataChoice } from "./components/Checkout";
+import { Checkout, newOrderId, type DataChoice } from "./components/Checkout";
 import { Composer } from "./components/Composer";
 import { LandingInfo, Roster } from "./components/Landing";
 import { Progress } from "./components/Progress";
@@ -32,6 +32,13 @@ export default function App({ pace }: { pace?: number }) {
   // changing the selected asset or its live feed.
   const [simulateRun, setSimulateRun] = useState(false);
   const runMode: DataChoice = simulateRun ? "simulated" : asset && asset.feed !== "none" ? "live" : choice;
+  // The checkout order and its confirmation live here, not in Checkout, so leaving the
+  // step (for example to fix a data file after an error) never discards a payment.
+  const [order, setOrder] = useState(() => ({ id: newOrderId(), key: "" }));
+  const [paid, setPaid] = useState<{ order: string; key: string; asset: Asset; horizon: Horizon } | null>(null);
+  const keyOf = (a: Asset, h: Horizon) => `${a.symbol}|${a.feed}|${a.feedId ?? ""}|${h}`;
+  const currentKey = asset ? keyOf(asset, horizon) : "";
+  const paidHere = !!paid && paid.key === currentKey;
   const first = useRef(true);
 
   useEffect(() => {
@@ -45,6 +52,16 @@ export default function App({ pace }: { pace?: number }) {
     if (s === "compose" || s === "pay") setSimulateRun(false);
     setStage(s);
   };
+
+  const toCheckout = () => {
+    if (paid && paid.key !== currentKey) {
+      // The visitor deliberately chose a different asset or horizon: that is a new report and a new order.
+      setPaid(null);
+      setOrder({ id: newOrderId(), key: currentKey });
+    } else if (!paid && order.key !== currentKey) setOrder({ id: newOrderId(), key: currentKey });
+    go("pay");
+  };
+
 
   return (
     <>
@@ -74,7 +91,13 @@ export default function App({ pace }: { pace?: number }) {
                   <p className="hero-lead">Search any stock, coin, currency or commodity, pick a horizon, and ten specialist agents plus an orchestrator write you an institutional-style assessment.</p>
                   {!inferenceConnected && <p className="mode-note"><span className="badge badge-sim">{PREVIEW_LABEL}</span> Agents use rule-based quantitative models in your browser. No AI model is called yet.</p>}
                 </div>
-                <Composer asset={asset} horizon={horizon} onAsset={setAsset} onHorizon={setHorizon} onContinue={() => go("pay")} />
+                <Composer asset={asset} horizon={horizon} onAsset={setAsset} onHorizon={setHorizon} onContinue={toCheckout} />
+                {paid && (
+                  <div className="notice" style={{ marginTop: "var(--space-3)" }} role="status">
+                    <p><strong>Paid report waiting:</strong> order <span className="num">{paid.order.slice(0, 8)}</span> for <span className="num">{paid.asset.symbol}</span> · {HORIZONS.find((h) => h.id === paid.horizon)!.label} has not been delivered yet. Continuing with a different asset or horizon starts a new order.</p>
+                    <p style={{ marginTop: "var(--space-2)" }}><button type="button" className="link-button" onClick={() => { setAsset(paid.asset); setHorizon(paid.horizon); go("pay"); }}>Resume paid analysis</button></p>
+                  </div>
+                )}
               </div>
               <Roster />
             </div>
@@ -83,12 +106,19 @@ export default function App({ pace }: { pace?: number }) {
         )}
         {stage === "pay" && asset && (
           <Checkout asset={asset} horizon={horizon} choice={choice} csv={csv} onChoice={setChoice} onCsv={setCsv}
+            order={paidHere ? paid!.order : order.id} paid={paidHere}
+            onPaid={(id) => { setPaid({ order: id, key: currentKey, asset, horizon }); go("analyze"); }}
+            onNewOrder={() => setOrder({ id: newOrderId(), key: currentKey })}
             onBack={() => go("compose")} onStart={() => go("analyze")}
             onStartPreview={() => { setSimulateRun(true); setStage("analyze"); }} />
         )}
         {stage === "analyze" && asset && (
           <Progress asset={asset} horizon={horizon} mode={runMode} csv={csv} pace={pace}
-            onDone={(r) => { setReport(r); go("report"); }}
+            onDone={(r) => {
+              // Delivery consumes the entitlement; a simulated preview never does.
+              if (!simulateRun && paidHere) { setPaid(null); setOrder({ id: newOrderId(), key: "" }); }
+              setReport(r); go("report");
+            }}
             onBack={() => go("pay")}
             onSimulate={() => setSimulateRun(true)} />
         )}
